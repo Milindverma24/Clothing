@@ -1,4 +1,6 @@
-const API_BASE = 'http://localhost:8080/api';
+import { getStoredToken } from './authApi';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
 
 export interface CitationSourceItem {
   documentName: string;
@@ -56,7 +58,7 @@ export async function sendChatMessageApi(
     token?: string;
   }
 ): Promise<ChatResponseData> {
-  const token = options?.token || localStorage.getItem('clothing_auth_token');
+  const token = options?.token || getStoredToken();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;
@@ -83,7 +85,7 @@ export async function sendChatMessageApi(
 }
 
 function getAdminHeaders(): Record<string, string> {
-  const token = localStorage.getItem('clothing_auth_token') || localStorage.getItem('clothing_token');
+  const token = getStoredToken();
   const headers: Record<string, string> = {};
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;

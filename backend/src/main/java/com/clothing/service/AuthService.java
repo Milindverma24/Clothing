@@ -167,6 +167,13 @@ public class AuthService {
             auditLogRepository.save(new SecurityAuditLog(user.getId(), "ACCOUNT_CREATED", ipAddress, "Created via Google OAuth"));
             auditLogRepository.save(new SecurityAuditLog(user.getId(), "GOOGLE_LOGIN_SUCCESS", ipAddress, "Initial login via Google"));
         } else {
+            // A deactivated or suspended account must not get a session through Google either.
+            if ("DEACTIVATED".equalsIgnoreCase(user.getStatus())) {
+                throw new ApiException("This account has been deactivated. Please contact support to reactivate.");
+            }
+            if ("SUSPENDED".equalsIgnoreCase(user.getStatus())) {
+                throw new ApiException("This account is currently suspended. Please contact customer support.");
+            }
             // Existing user: link Google provider if missing
             user.setLastLoginAt(LocalDateTime.now());
             user.setEmailVerified(true);

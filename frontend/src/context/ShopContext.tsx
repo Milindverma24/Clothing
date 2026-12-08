@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import type { Product, CartItem, Coupon, Order, OrderItem } from '../types';
-import { PRODUCTS } from '../data/products';
+import { fetchCatalog } from '../services/catalogApi';
 import { COUPONS } from '../data/collections';
 import { useAuth } from './AuthContext';
 import {
@@ -15,6 +16,9 @@ import {
 
 interface ShopContextType {
   products: Product[];
+  /** Catalog load state: pages show skeletons while 'loading' and a retry on 'error'. */
+  catalogStatus: 'loading' | 'error' | 'ready';
+  reloadCatalog: () => void;
   cart: CartItem[];
   wishlist: (string | number)[];
   appliedCoupon: Coupon | null;
@@ -42,7 +46,20 @@ const ShopContext = createContext<ShopContextType | undefined>(undefined);
 
 export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isAuthenticated, openAuthModal } = useAuth();
-  const [products] = useState<Product[]>(PRODUCTS);
+  // The catalog (names, prices, stock) always comes from the server, so what the shopper
+  // sees is what the server will charge.
+  const catalogQuery = useQuery({
+    queryKey: ['catalog'],
+    queryFn: ({ signal }) => fetchCatalog(signal),
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  });
+  const products = useMemo(() => catalogQuery.data ?? [], [catalogQuery.data]);
+  const catalogStatus: ShopContextType['catalogStatus'] = catalogQuery.data
+    ? 'ready'
+    : catalogQuery.isError
+      ? 'error'
+      : 'loading';
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem('clothing_cart');
@@ -127,6 +144,27 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     localStorage.setItem('clothing_cart', JSON.stringify(cart));
   }, [cart]);
+
+  // Bags saved in an earlier visit may hold old prices or products that are no longer sold.
+  // Once the catalog arrives, re-price every line from it and drop what the store cannot sell.
+  useEffect(() => {
+    if (!catalogQuery.data) return;
+    const byId = new Map(catalogQuery.data.map((p) => [String(p.id), p]));
+    setCart((prev) => {
+      let changed = false;
+      const next = prev.flatMap((item) => {
+        const product = byId.get(String(item.productId));
+        if (!product) {
+          changed = true;
+          return [];
+        }
+        if (product.basePrice === item.unitPrice && product === item.product) return [item];
+        changed = true;
+        return [{ ...item, product, unitPrice: product.basePrice, total: product.basePrice * item.quantity }];
+      });
+      return changed ? next : prev;
+    });
+  }, [catalogQuery.data]);
 
   useEffect(() => {
     localStorage.setItem('clothing_wishlist', JSON.stringify(wishlist));
@@ -248,7 +286,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Calculate discount based on applied coupon
   let cartDiscount = 0;
-  let cartShipping = cartSubtotal > 1499 || cart.length === 0 ? 0 : 99;
+  // Same rule as the server: free at or above ₹1,499.
+  let cartShipping = cartSubtotal >= 1499 || cart.length === 0 ? 0 : 99;
 
   if (appliedCoupon) {
     if (appliedCoupon.type === 'PERCENTAGE') {
@@ -278,7 +317,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
     setAppliedCoupon(found);
-    showToast(`✓ ${found.code} applied!`);
+    showToast(`${found.code} applied`);
     return { success: true, message: `Coupon ${found.code} applied successfully!` };
   };
 
@@ -338,35 +377,9 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })),
     };
 
-    let confirmedOrder: Order;
-    try {
-      confirmedOrder = await createOrderApi(orderPayload);
-    } catch (err) {
-      console.warn('Backend order placement failed, generating local fallback record:', err);
-      confirmedOrder = {
-        id: `ORD-${Date.now().toString().slice(-6)}`,
-        customerName: shippingDetails.name,
-        customerEmail: shippingDetails.email,
-        customerPhone: shippingDetails.phone,
-        shippingAddress: {
-          address: shippingDetails.address,
-          city: shippingDetails.city,
-          state: shippingDetails.state,
-          postalCode: shippingDetails.postalCode,
-          country: shippingDetails.country || 'India',
-        },
-        items: orderItems,
-        subtotal: cartSubtotal,
-        discount: cartDiscount,
-        couponCode: appliedCoupon?.code,
-        shipping: cartShipping,
-        total: cartTotal,
-        status: 'CONFIRMED',
-        paymentMethod,
-        trackingNumber: `TRK-${Math.floor(100000000 + Math.random() * 900000000)}`,
-        createdAt: new Date().toISOString(),
-      };
-    }
+    // No local fallback: if the server does not confirm the order, the shopper must not be
+    // told it was placed. The error propagates to checkout and the bag is kept.
+    const confirmedOrder: Order = await createOrderApi(orderPayload);
 
     setOrders((prev) => [confirmedOrder, ...prev.filter((o) => o.id !== confirmedOrder.id)]);
     clearCart();
@@ -377,6 +390,8 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <ShopContext.Provider
       value={{
         products,
+        catalogStatus,
+        reloadCatalog: () => void catalogQuery.refetch(),
         cart,
         wishlist,
         appliedCoupon,

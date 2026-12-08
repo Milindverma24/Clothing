@@ -1,116 +1,151 @@
-import React from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { ArrowRight, ArrowLeft } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
 import { ProductGrid } from '../../components/product/ProductGrid';
+import { CatalogGate } from '../../components/product/CatalogStates';
 import { COLLECTIONS } from '../../data/collections';
+import { collectionProducts } from '../../data/collectionRules';
+
+const PAGE_SIZE = 24;
 
 export const CollectionsPage: React.FC = () => {
   const { slug } = useParams<{ slug?: string }>();
   const { products } = useShop();
+  const [visible, setVisible] = useState(PAGE_SIZE);
 
-  // If specific collection slug is requested
-  const activeCollection = slug ? COLLECTIONS.find((c) => c.slug === slug) : null;
+  const collection = slug ? COLLECTIONS.find((c) => c.slug === slug) : undefined;
+  const items = useMemo(() => (slug ? collectionProducts(slug, products) : []), [slug, products]);
+  const counts = useMemo(
+    () => Object.fromEntries(COLLECTIONS.map((c) => [c.slug, collectionProducts(c.slug, products).length])),
+    [products]
+  );
 
-  const collectionProducts = slug
-    ? products.slice(0, 16) // Sub-sample collection
-    : [];
+  if (slug && !collection) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-28 text-center">
+        <h1 className="font-display text-[40px] leading-none">We can&rsquo;t find that collection.</h1>
+        <p className="mt-4 text-[15px] text-body">It may have ended. Here is everything that is live right now.</p>
+        <Link
+          to="/collections"
+          className="mt-8 inline-flex min-h-12 items-center rounded-full bg-ink px-7 text-sm font-medium text-white"
+        >
+          See all collections
+        </Link>
+      </div>
+    );
+  }
 
-  return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-      {activeCollection ? (
-        <div>
-          {/* Back Button */}
-          <div className="mb-6">
-            <Link
-              to="/collections"
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f4f4f4] hover:bg-black hover:text-white text-xs font-semibold text-black transition-all group"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" />
-              <span>Back to All Collections</span>
-            </Link>
-          </div>
-
-          {/* Active Collection Banner */}
-          <div className="relative aspect-[16/6] min-h-[220px] rounded-2xl overflow-hidden bg-black text-white mb-12 flex items-center p-8 sm:p-14">
-            <img
-              src={activeCollection.image}
-              alt={activeCollection.name}
-              className="absolute inset-0 w-full h-full object-cover object-center opacity-40 filter contrast-125"
-            />
-            <div className="relative z-10 max-w-xl">
-              <span className="text-xs uppercase font-bold tracking-[0.2em] text-[#afafaf] block mb-2">
-                COLLECTION CAPSULE
-              </span>
-              <h1 className="text-3xl sm:text-5xl font-extrabold uppercase tracking-tight mb-3">
-                {activeCollection.name}
-              </h1>
-              <p className="text-sm sm:text-base text-[#e5e5e5] font-normal leading-relaxed">
-                {activeCollection.description}
-              </p>
+  if (collection) {
+    return (
+      <div>
+        <section className="relative overflow-hidden bg-paper">
+          <div className="mx-auto grid max-w-[1440px] gap-8 px-4 py-10 sm:px-6 md:grid-cols-2 md:items-end md:py-16 lg:px-8">
+            <div className="order-2 md:order-1">
+              <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
+                <Link to="/" className="hover:text-ink">
+                  Home
+                </Link>
+                <span className="mx-2" aria-hidden="true">
+                  /
+                </span>
+                <Link to="/collections" className="hover:text-ink">
+                  Collections
+                </Link>
+              </nav>
+              <h1 className="mt-6 font-display text-[48px] leading-none sm:text-[72px]">{collection.name}</h1>
+              <p className="mt-4 max-w-md text-[15px] leading-relaxed text-body">{collection.description}</p>
+              {items.length > 0 && <p className="mt-6 text-sm text-ink">{items.length} styles</p>}
+            </div>
+            <div className="order-1 overflow-hidden rounded-2xl md:order-2">
+              <img src={collection.image} alt="" className="aspect-[4/3] w-full object-cover" />
             </div>
           </div>
+        </section>
 
-          <ProductGrid products={collectionProducts} />
-        </div>
-      ) : (
-        <div>
-          {/* Back to Shop */}
-          <div className="mb-6">
-            <Link
-              to="/shop"
-              className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f4f4f4] hover:bg-black hover:text-white text-xs font-semibold text-black transition-all group"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" />
-              <span>Back to Catalog</span>
-            </Link>
-          </div>
-
-          <div className="mb-10 text-center max-w-2xl mx-auto">
-            <span className="text-xs uppercase font-bold tracking-[0.2em] text-[#8a8a8a] block mb-2">
-              CURATED RELEASES
-            </span>
-            <h1 className="text-3xl sm:text-4xl font-extrabold uppercase tracking-tight text-black mb-3">
-              All Collections
-            </h1>
-            <p className="text-sm text-[#5e5e5e]">
-              Engineered wardrobe capsules built with minimal discipline and heavyweight materials.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            {COLLECTIONS.map((c) => (
-              <Link
-                key={c.id}
-                to={`/collections/${c.slug}`}
-                className="group flex flex-col bg-white rounded-2xl overflow-hidden border border-[#e5e5e5] hover:shadow-lg transition-all duration-300"
+        <div className="mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 lg:px-8">
+          <CatalogGate>
+            <ProductGrid
+              products={items.slice(0, visible)}
+              priorityCount={4}
+              emptyMessage="This collection is being restocked. Check back soon."
+            />
+          </CatalogGate>
+          {visible < items.length && (
+            <div className="mt-12 flex justify-center">
+              <button
+                onClick={() => setVisible((v) => v + PAGE_SIZE)}
+                className="inline-flex min-h-12 items-center rounded-full border border-line-strong px-8 text-sm font-medium transition-colors hover:border-ink"
               >
-                <div className="aspect-[4/5] bg-[#f4f4f4] overflow-hidden">
-                  <img
-                    src={c.image}
-                    alt={c.name}
-                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-                  />
-                </div>
-                <div className="p-6 flex flex-col flex-1 justify-between">
-                  <div>
-                    <h3 className="text-lg font-bold uppercase tracking-tight text-black mb-1.5">
-                      {c.name}
-                    </h3>
-                    <p className="text-xs text-[#5e5e5e] leading-relaxed mb-4">
-                      {c.description}
-                    </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-black group-hover:translate-x-1 transition-transform">
-                    <span>Explore Capsule</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-              </Link>
-            ))}
+                Load more ({items.length - visible} more)
+              </button>
+            </div>
+          )}
+
+          <div className="mt-24 border-t border-line pt-10">
+            <h2 className="text-sm font-medium text-ink">Other collections</h2>
+            <ul className="mt-4 flex flex-wrap gap-3">
+              {COLLECTIONS.filter((c) => c.slug !== collection.slug).map((c) => (
+                <li key={c.slug}>
+                  <Link
+                    to={`/collections/${c.slug}`}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-5 text-sm hover:border-ink"
+                  >
+                    {c.name}
+                    <ArrowRight className="h-4 w-4" strokeWidth={1.5} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1440px] px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8">
+      <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
+        <Link to="/" className="hover:text-ink">
+          Home
+        </Link>
+        <span className="mx-2" aria-hidden="true">
+          /
+        </span>
+        <span className="text-ink">Collections</span>
+      </nav>
+      <header className="mt-6 max-w-2xl sm:mt-8">
+        <h1 className="font-display text-[44px] leading-none sm:text-[64px]">Collections</h1>
+        <p className="mt-3 text-[15px] text-body">Smaller edits of the store, grouped by how you will wear them.</p>
+      </header>
+
+      <div className="mt-12 space-y-16 sm:space-y-24">
+        {COLLECTIONS.map((c, i) => (
+          <Link
+            key={c.id}
+            to={`/collections/${c.slug}`}
+            className="group grid items-center gap-6 md:grid-cols-12 md:gap-12"
+          >
+            <div className={`overflow-hidden rounded-2xl bg-paper md:col-span-7 ${i % 2 ? 'md:order-2' : ''}`}>
+              <img
+                src={c.image}
+                alt=""
+                loading={i === 0 ? 'eager' : 'lazy'}
+                className="aspect-[4/3] w-full object-cover transition-transform duration-[900ms] ease-out-soft group-hover:scale-[1.03]"
+              />
+            </div>
+            <div className="md:col-span-5">
+              <p className="min-h-5 text-sm text-muted">{counts[c.slug] ? `${counts[c.slug]} styles` : ''}</p>
+              <h2 className="mt-2 font-display text-[40px] leading-none sm:text-[56px]">{c.name}</h2>
+              <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-body">{c.description}</p>
+              <span className="mt-6 inline-flex min-h-11 items-center gap-1.5 text-sm text-ink">
+                <span className="link-underline">Shop the collection</span>
+                <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" strokeWidth={1.5} />
+              </span>
+            </div>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 };

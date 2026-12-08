@@ -1,140 +1,140 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, Plus } from 'lucide-react';
+import { Heart } from 'lucide-react';
 import type { Product } from '../../types';
-import { Badge } from '../ui/Badge';
 import { useShop } from '../../context/ShopContext';
 import { useAuth } from '../../context/AuthContext';
+import { cn } from '../../utils/cn';
+import { badgeLabel, discountPercent, formatPrice, inStockSizes } from './productFormat';
 
 export interface ProductCardProps {
   product: Product;
+  /** Eager-load images that are visible on first paint. */
+  priority?: boolean;
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({ product, priority = false }) => {
   const { isInWishlist, toggleWishlist, addToCart, showToast } = useShop();
   const { isAuthenticated, openAuthModal } = useAuth();
-  const [isHovered, setIsHovered] = useState(false);
   const isSaved = isInWishlist(product.id);
+  const href = `/products/${product.slug}`;
+  const image = product.images[0] || '/images/hero-campaign.jpg';
+  const sizes = inStockSizes(product);
+  const off = discountPercent(product);
+  const badge = badgeLabel(product.badge);
 
-  const displayImage = product.images[0] || '/images/15970.jpg';
-
-  const handleQuickAdd = (e: React.MouseEvent) => {
+  const quickAdd = (size: string) => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    const add = () => addToCart(product, size, product.baseColour, 1);
     if (!isAuthenticated) {
-      showToast('Please sign in to add this item to your cart');
-      openAuthModal('login', () => {
-        addToCart(product, 'M', product.baseColour || 'Black', 1);
-      });
+      showToast('Sign in to add this to your bag');
+      openAuthModal('login', add);
       return;
     }
-    addToCart(product, 'M', product.baseColour || 'Black', 1);
+    add();
   };
 
-  const handleWishlistToggle = (e: React.MouseEvent) => {
+  const onWishlist = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     toggleWishlist(product.id);
   };
 
   return (
-    <div
-      className="group relative flex flex-col bg-white rounded-2xl overflow-hidden transition-all duration-200"
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-    >
-      {/* Product Image Container (4:5 Aspect Ratio) */}
-      <Link
-        to={`/products/${product.slug}`}
-        className="relative block w-full aspect-[4/5] bg-[#f4f4f4] overflow-hidden rounded-2xl"
-      >
-        <img
-          src={displayImage}
-          alt={product.name}
-          loading="lazy"
-          className="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
-        />
-
-        {/* Top Badges */}
-        <div className="absolute top-3 left-3 flex flex-col gap-1.5 z-10">
-          {product.badge && (
-            <Badge variant={product.badge === 'LOW STOCK' ? 'low-stock' : 'black'}>
-              {product.badge}
-            </Badge>
-          )}
-        </div>
-
-        {/* Wishlist Button */}
-        <button
-          onClick={handleWishlistToggle}
-          className={`absolute top-3 right-3 w-9 h-9 rounded-full flex items-center justify-center transition-all z-10 ${
-            isSaved
-              ? 'bg-black text-white'
-              : 'bg-white/90 text-black hover:bg-black hover:text-white backdrop-blur-sm'
-          }`}
-          aria-label={isSaved ? 'Remove from wishlist' : 'Save to wishlist'}
-        >
-          <Heart className={`w-4 h-4 ${isSaved ? 'fill-white' : ''}`} />
-        </button>
-
-        {/* Quick Add Overlay */}
-        <div
-          className={`absolute inset-x-3 bottom-3 transition-all duration-200 ${
-            isHovered
-              ? 'opacity-100 translate-y-0 pointer-events-auto'
-              : 'opacity-0 translate-y-2 pointer-events-none md:flex hidden'
-          }`}
-        >
-          <button
-            onClick={handleQuickAdd}
-            className="w-full py-2.5 px-4 bg-black text-white text-xs font-semibold rounded-full flex items-center justify-center gap-1.5 shadow-md hover:bg-[#1a1a1a] active:scale-[0.98] transition-all"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>QUICK ADD</span>
-          </button>
-        </div>
-      </Link>
-
-      {/* Product Details */}
-      <div className="pt-3 pb-1 flex flex-col gap-1">
-        {/* Category & Color */}
-        <div className="flex items-center justify-between text-xs text-[#8a8a8a]">
-          <span className="uppercase tracking-wider font-medium">
-            {product.articleType || product.masterCategory}
-          </span>
-          {product.baseColour && (
-            <span className="capitalize">{product.baseColour}</span>
-          )}
-        </div>
-
-        {/* Title */}
+    <article className="group flex flex-col">
+      <div className="relative">
         <Link
-          to={`/products/${product.slug}`}
-          className="text-sm font-medium text-black hover:underline line-clamp-1"
+          to={href}
+          className="relative block aspect-4/5 overflow-hidden rounded-2xl bg-paper"
+          tabIndex={-1}
+          aria-hidden="true"
         >
-          {product.name}
+          <img
+            src={image}
+            alt=""
+            loading={priority ? 'eager' : 'lazy'}
+            decoding="async"
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (img.dataset.fallback) return;
+              img.dataset.fallback = '1';
+              img.src = '/images/hero-campaign.jpg';
+            }}
+            className="product-photo h-full w-full object-cover object-center transition-transform duration-700 ease-out-soft group-hover:scale-[1.03]"
+          />
+
+          {badge && (
+            <span
+              className={cn(
+                'absolute left-3 top-3 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium',
+                product.badge === 'SALE' ? 'text-sale' : 'text-ink',
+              )}
+            >
+              {badge}
+            </span>
+          )}
         </Link>
 
-        {/* Price & Compare-at */}
-        <div className="flex items-center gap-2 pt-0.5">
-          <span className="text-sm font-semibold text-black">
-            ₹{product.basePrice.toLocaleString('en-IN')}
+        {/* Quick add: pick a size straight from the grid (pointer devices only). */}
+        {sizes.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 hidden translate-y-2 opacity-0 transition-all duration-300 ease-out-soft group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100 md:block">
+            <div className="rounded-xl bg-white/95 p-2 backdrop-blur">
+              <p className="px-1 pb-1.5 text-[11px] text-muted">Quick add</p>
+              <div className="flex flex-wrap gap-1">
+                {sizes.map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={quickAdd(size)}
+                    className="min-w-9 flex-1 rounded-lg px-2 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-ink hover:text-white"
+                    aria-label={`Add ${product.name}, size ${size}, to bag`}
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onWishlist}
+          className="absolute right-1.5 top-1.5 flex h-11 w-11 items-center justify-center rounded-full text-ink"
+          aria-label={isSaved ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
+          aria-pressed={isSaved}
+        >
+          <span
+            className={cn(
+              'flex h-8 w-8 items-center justify-center rounded-full transition-colors',
+              isSaved ? 'bg-ink text-white' : 'bg-white/80 hover:bg-white',
+            )}
+          >
+            <Heart className={cn('h-4 w-4', isSaved && 'fill-current')} strokeWidth={1.75} />
           </span>
-          {product.compareAtPrice && product.compareAtPrice > product.basePrice && (
+        </button>
+      </div>
+
+      <div className="flex flex-col gap-0.5 pt-3">
+        <Link to={href} className="line-clamp-1 text-sm text-ink hover:underline hover:underline-offset-4">
+          {product.name}
+        </Link>
+        <p className="line-clamp-1 text-[13px] text-muted">
+          {[product.baseColour, product.articleType].filter(Boolean).join(' · ')}
+        </p>
+        <p className="mt-1 flex items-baseline gap-2 text-sm">
+          <span className="font-medium text-ink">{formatPrice(product.basePrice)}</span>
+          {off > 0 && product.compareAtPrice && (
             <>
-              <span className="text-xs text-[#8a8a8a] line-through font-normal">
-                ₹{product.compareAtPrice.toLocaleString('en-IN')}
+              <span className="text-[13px] text-muted line-through">
+                {formatPrice(product.compareAtPrice)}
               </span>
-              <span className="text-[11px] font-bold text-[#b42318]">
-                {Math.round(
-                  ((product.compareAtPrice - product.basePrice) / product.compareAtPrice) * 100
-                )}
-                % OFF
-              </span>
+              <span className="text-[13px] text-sale">−{off}%</span>
             </>
           )}
-        </div>
+        </p>
       </div>
-    </div>
+    </article>
   );
 };

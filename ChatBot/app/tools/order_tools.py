@@ -151,8 +151,8 @@ async def cancel_order(order_id: Any, reason: str = "Changed mind", customer_tok
         }
 
         actions = [
-            {"label": "🔍 Show Order", "action": f"SHOW_ORDER_{ord_num}", "style": "primary"},
-            {"label": "💬 Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"}
+            {"label": "Show Order", "action": f"SHOW_ORDER_{ord_num}", "style": "primary"},
+            {"label": "Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"}
         ]
 
         return ToolResult(
@@ -306,7 +306,7 @@ async def track_order(
             if ret_st == "APPROVED":
                 subtitle = f"Return Approved (Ref: {ref_ref or 'Active'})"
             elif ret_st == "AWAITING_APPROVAL":
-                subtitle = "⚠️ Under Atelier Review"
+                subtitle = "Under Atelier Review"
             elif ret_st == "REFUNDED":
                 subtitle = f"Refund Credited (Ref: {ref_ref or 'Done'})"
             elif ret_st == "RETURNED":
@@ -323,11 +323,11 @@ async def track_order(
 
             actions = []
             if order_data.get("canCancel") or st in ["PENDING", "CONFIRMED", "PROCESSING"]:
-                actions.append({"label": f"❌ Cancel Order #{ord_num}", "action": f"CANCEL_{ord_num}", "style": "destructive"})
-            actions.append({"label": "📦 View Orders Queue", "action": "TRACK_ORDER", "style": "secondary"})
+                actions.append({"label": f"Cancel Order #{ord_num}", "action": f"CANCEL_{ord_num}", "style": "destructive"})
+            actions.append({"label": "View Orders Queue", "action": "TRACK_ORDER", "style": "secondary"})
 
             msg_lines = [
-                f"📦 **Shipment Tracking for Order #{ord_num}**:",
+                f"**Shipment Tracking for Order #{ord_num}**:",
                 f"• **Order Status:** **{st}**",
                 f"• **Carrier:** {carrier}",
                 f"• **Outbound Tracking:** `{trk}`",
@@ -360,7 +360,7 @@ async def track_order(
                 tool_name="track_order",
                 status="FAILED",
                 actions=[
-                    {"label": "📦 View Orders Queue", "action": "TRACK_ORDER", "style": "secondary"}
+                    {"label": "View Orders Queue", "action": "TRACK_ORDER", "style": "secondary"}
                 ],
                 message=f"I checked our logistics network, but could not find an active order matching tracking number `{clean_tracking}`. Please verify your tracking number or order number (e.g. TRK-... or ORD-...)."
             )
@@ -380,11 +380,11 @@ async def track_order(
             }
             actions = []
             if order.canCancel or order.status in ["PENDING", "CONFIRMED", "PROCESSING"]:
-                actions.append({"label": f"❌ Cancel Order #{order.orderNumber}", "action": f"CANCEL_{order.orderNumber}", "style": "destructive"})
-            actions.append({"label": "📦 View Orders Queue", "action": "TRACK_ORDER", "style": "secondary"})
+                actions.append({"label": f"Cancel Order #{order.orderNumber}", "action": f"CANCEL_{order.orderNumber}", "style": "destructive"})
+            actions.append({"label": "View Orders Queue", "action": "TRACK_ORDER", "style": "secondary"})
 
             msg_lines = [
-                f"📦 **Order #{order.orderNumber} Tracking**:",
+                f"**Order #{order.orderNumber} Tracking**:",
                 f"• **Status:** **{order.status}**",
                 f"• **Tracking Number:** `{order.trackingNumber or 'Preparing for dispatch'}`",
                 f"• **Total:** ₹{order.totalAmount:,.2f}"
@@ -420,8 +420,8 @@ async def track_order(
                 data=[],
                 cards=[],
                 actions=[
-                    {"label": "🔍 Browse Collection", "action": "SEARCH_SHIRTS", "style": "primary"},
-                    {"label": "💬 Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"}
+                    {"label": "Browse Collection", "action": "SEARCH_SHIRTS", "style": "primary"},
+                    {"label": "Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"}
                 ],
                 message="You do not have any active trackable orders at this time. Only active orders or orders within the 14-day window are displayed."
             )
@@ -429,7 +429,7 @@ async def track_order(
         cards = []
         actions = []
         lines = [
-            f"📦 **Track Orders ({len(trackable)})**\n",
+            f"**Track Orders ({len(trackable)})**\n",
             "Here are your orders available for tracking and lifecycle management:\n"
         ]
 
@@ -459,7 +459,7 @@ async def track_order(
 
             # Distinct SHOW_ORDER action for each order
             actions.append({
-                "label": f"🔍 Show Order #{ord_num}",
+                "label": f"Show Order #{ord_num}",
                 "action": f"SHOW_ORDER_{ord_num}",
                 "style": "primary"
             })
@@ -482,7 +482,7 @@ async def track_order(
         status="FAILED",
         actions=[
             {"label": "Sign In to View Orders", "action": "LOGIN", "style": "primary"},
-            {"label": "🔍 Browse Collection", "action": "SEARCH_SHIRTS", "style": "secondary"}
+            {"label": "Browse Collection", "action": "SEARCH_SHIRTS", "style": "secondary"}
         ],
         message="Please sign in to view and track your orders."
     )
@@ -529,19 +529,19 @@ async def show_order(order_id: Any, customer_token: Optional[str] = None, **kwar
     avail_actions = raw_detail.get("availableActions") or []
 
     if "TRACK_ORDER" in avail_actions or (st in ["CONFIRMED", "PROCESSING", "PACKED", "SHIPPED", "OUT_FOR_DELIVERY"] and st != "CANCELLED"):
-        actions.append({"label": "🚚 Track Order", "action": f"TRACK_{ord_num}", "style": "primary"})
+        actions.append({"label": "Track Order", "action": f"TRACK_{ord_num}", "style": "primary"})
 
     if canc.get("eligible") or "CANCEL_ORDER" in avail_actions:
-        actions.append({"label": "❌ Cancel Order", "action": f"CANCEL_{ord_num}", "style": "destructive"})
+        actions.append({"label": "Cancel Order", "action": f"CANCEL_{ord_num}", "style": "destructive"})
 
     if ret.get("eligible") or "RETURN_ORDER" in avail_actions:
-        actions.append({"label": "📦 Return Order", "action": f"RETURN_{ord_num}", "style": "primary"})
+        actions.append({"label": "Return Order", "action": f"RETURN_{ord_num}", "style": "primary"})
 
-    actions.append({"label": "🔍 View Details", "action": f"SHOW_ORDER_{ord_num}", "style": "secondary"})
-    actions.append({"label": "💬 Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"})
+    actions.append({"label": "View Details", "action": f"SHOW_ORDER_{ord_num}", "style": "secondary"})
+    actions.append({"label": "Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"})
 
     msg_lines = [
-        f"📋 **Order #{ord_num} Details**:",
+        f"**Order #{ord_num} Details**:",
         f"• **Status:** **{st}**",
         f"• **Total:** ₹{total:,.2f}"
     ]
@@ -615,24 +615,32 @@ async def return_order(
     verified_data = await springboot_client.get_raw_order_detail(order_id, customer_token)
     ord_num = (verified_data.get("orderId") if verified_data else None) or str(order_id)
 
+    # The backend decides the outcome (auto-approved up to ₹5,000, admin approval above).
+    # Report what it actually did instead of assuming a fixed status.
+    summary = res.get("returnRequest") if isinstance(res.get("returnRequest"), dict) else {}
+    order_status = res.get("status") or (verified_data.get("status") if verified_data else None) or "RETURN_REQUESTED"
+    return_status = summary.get("status") or "REQUESTED"
+    reference = summary.get("reference")
+    needs_approval = bool(summary.get("requiresAdminApproval"))
+
     card = {
         "card_type": "RETURN_CONFIRMATION",
         "id": verified_data.get("id") if verified_data else order_id,
-        "title": f"Return Requested: #{ord_num}",
-        "subtitle": "REQUESTED",
+        "title": f"Return {'Pending Approval' if needs_approval else 'Requested'}: #{ord_num}",
+        "subtitle": return_status,
         "price": float(verified_data.get("total", 0.0)) if verified_data else 0.0,
         "data": {
             "orderNumber": ord_num,
-            "returnStatus": "REQUESTED",
-            "approvalType": "AUTONOMOUS",
-            "refundAmount": verified_data.get("total") if verified_data else None,
-            "refundReference": "RF-PENDING"
+            "returnStatus": return_status,
+            "approvalType": "ADMIN_PENDING" if needs_approval else "AUTONOMOUS",
+            "refundAmount": summary.get("refundAmount") or (verified_data.get("total") if verified_data else None),
+            "reference": reference,
         }
     }
 
     actions = [
-        {"label": f"🔍 Show Order #{ord_num}", "action": f"SHOW_ORDER_{ord_num}", "style": "primary"},
-        {"label": "💬 Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"}
+        {"label": f"Show Order #{ord_num}", "action": f"SHOW_ORDER_{ord_num}", "style": "primary"},
+        {"label": "Contact Support", "action": "HUMAN_SUPPORT", "style": "secondary"}
     ]
 
     return ToolResult(
@@ -642,7 +650,13 @@ async def return_order(
         data=verified_data or res,
         cards=[card],
         actions=actions,
-        message=f"Your return request has been submitted successfully.\n• **Return Status:** **REQUESTED**\n• **Order Status:** **RETURN_REQUESTED**\n• **Refund Status:** **PENDING**\n• **Reason:** {reason}"
+        message=(
+            f"{res.get('message') or 'Your return request has been submitted successfully.'}\n"
+            f"• **Order Status:** **{order_status}**\n"
+            f"• **Return Status:** **{return_status}**\n"
+            + (f"• **Reference:** {reference}\n" if reference else "")
+            + f"• **Reason:** {reason}"
+        )
     )
 
 

@@ -407,9 +407,9 @@ public class SizeGuideService {
     private String normalizeGender(String gender) {
         if (gender == null) return "MEN";
         String upper = gender.toUpperCase().trim();
-        if (upper.contains("WOMEN") || upper.contains("GIRL") || upper.contains("FEMALE")) return "WOMEN";
-        if (upper.contains("BOY")) return "BOYS";
+        if (upper.contains("WOMEN") || upper.contains("FEMALE")) return "WOMEN";
         if (upper.contains("GIRL")) return "GIRLS";
+        if (upper.contains("BOY")) return "BOYS";
         if (upper.contains("UNISEX")) return "UNISEX";
         return "MEN";
     }

@@ -1,5 +1,6 @@
 package com.clothing.service;
 
+import com.clothing.dto.InstantSearchDTO;
 import com.clothing.dto.ProductSearchDTO;
 import com.clothing.dto.SearchResponseDTO;
 import com.clothing.entity.Product;
@@ -167,5 +168,121 @@ class ProductSearchServiceTest {
 
         assertNotNull(response);
         assertTrue(response.isFallback() || response.getContent().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Half-typed words complete to the one term they start: 'sneak' -> footwear")
+    void testPartialTermCompletion() {
+        assertEquals("footwear", ProductSearchService.completePartialTerm("sneak"));
+        assertEquals("bottomwear", ProductSearchService.completePartialTerm("trous"));
+        assertEquals("fragrance", ProductSearchService.completePartialTerm("deod"));
+        assertNull(ProductSearchService.completePartialTerm("sne"), "Too short to guess");
+        assertNull(ProductSearchService.completePartialTerm("xyzab"), "No known term starts with it");
+    }
+
+    @Test
+    @DisplayName("Live search for 'sneak' ranks shoes first")
+    void testPartialTermSearch() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        SearchResponseDTO response = productSearchService.search(
+                "sneak", null, null, null, null, null, null, null, null, 0, 10, "recommended"
+        );
+
+        assertFalse(response.getContent().isEmpty());
+        assertEquals("Footwear", response.getContent().get(0).getMasterCategory());
+    }
+
+    @Test
+    @DisplayName("Suggestions map shopper words to catalog product types: 'sneakers' -> Sports Shoes")
+    void testSuggestionsForShopperWords() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        assertTrue(productSearchService.getSuggestions("sneakers").contains("Sports Shoes"));
+        assertTrue(productSearchService.getSuggestions("sneak").contains("Sports Shoes"));
+    }
+
+    @Test
+    @DisplayName("Misspelled words are corrected to the closest catalog word and reported back")
+    void testSpellingCorrection() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        SearchResponseDTO response = productSearchService.search(
+                "navy shrit", null, null, null, null, null, null, null, null, 0, 10, "recommended"
+        );
+
+        assertEquals("navy shirt", response.getCorrectedQuery());
+        assertEquals("black shirt", productSearchService.search(
+                "blak shrit", null, null, null, null, null, null, null, null, 0, 10, "recommended"
+        ).getCorrectedQuery(), "abbreviations are spelled out in a shown correction");
+        assertFalse(response.isFallback());
+        assertEquals("Shirts", response.getContent().get(0).getArticleType());
+    }
+
+    @Test
+    @DisplayName("exact=true searches the text as typed, without correction")
+    void testExactSearchSkipsCorrection() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        SearchResponseDTO response = productSearchService.search(
+                "navy shrit", null, null, null, null, null, null, null, null, 0, 10, "recommended", true
+        );
+
+        assertNull(response.getCorrectedQuery());
+    }
+
+    @Test
+    @DisplayName("Known words, abbreviations and unfinished words are left alone")
+    void testNoCorrectionForKnownOrUnfinishedWords() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        for (String q : List.of("black shirt", "blk tshrt", "sneakers", "nik")) {
+            SearchResponseDTO response = productSearchService.search(
+                    q, null, null, null, null, null, null, null, null, 0, 10, "recommended"
+            );
+            assertNull(response.getCorrectedQuery(), "should not correct '" + q + "'");
+        }
+    }
+
+    @Test
+    @DisplayName("Edit distance counts a swap of neighbouring letters as one edit")
+    void testEditDistance() {
+        assertEquals(1, ProductSearchService.editDistance("shrit", "shirt", 3));
+        assertEquals(1, ProductSearchService.editDistance("jeens", "jeans", 3));
+        assertEquals(3, ProductSearchService.editDistance("abcdef", "uvwxyz", 2), "stops early past the limit");
+    }
+
+    @Test
+    @DisplayName("Suggestions combine colour, gender and type, and understand abbreviations")
+    void testPhraseSuggestions() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        assertTrue(productSearchService.getSuggestions("men sh").contains("Men Shirts"));
+        assertTrue(productSearchService.getSuggestions("blak tshrt").contains("Black T-shirts"));
+        assertTrue(productSearchService.getSuggestions("navy shrit").contains("Navy Blue Shirts"),
+                "a misspelled query still gets suggestions");
+    }
+
+    @Test
+    @DisplayName("Instant search returns correction, product types, top products and the total")
+    void testInstantSearch() {
+        when(productRepository.findAll()).thenReturn(mockCatalog);
+
+        InstantSearchDTO result = productSearchService.instantSearch("shrit", 6);
+
+        assertEquals("shirt", result.correctedQuery());
+        assertFalse(result.fallback());
+        assertTrue(result.total() > 0);
+        assertFalse(result.products().isEmpty());
+        assertTrue(result.productTypes().stream().anyMatch(f -> f.value().equals("Shirts")));
+        assertTrue(result.suggestions().stream().anyMatch(sug -> sug.contains("Shirts")));
+    }
+
+    @Test
+    @DisplayName("Instant search ignores one-letter input")
+    void testInstantSearchTooShort() {
+        InstantSearchDTO result = productSearchService.instantSearch("s", 6);
+        assertTrue(result.products().isEmpty());
+        assertEquals(0, result.total());
     }
 }

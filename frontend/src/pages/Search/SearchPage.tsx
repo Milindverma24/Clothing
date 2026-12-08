@@ -1,15 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { Search, ArrowLeft, SlidersHorizontal, Sparkles, X, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Search, X, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
 import { ProductGrid } from '../../components/product/ProductGrid';
 import { Button } from '../../components/ui/Button';
 import { searchProductsApi, getSearchSuggestionsApi, type SearchProductItem, type SearchResponseData } from '../../services/searchApi';
 import type { Product } from '../../types';
+import { recordSearch } from '../../utils/shopperSignals';
 
 export const SearchPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const queryParam = searchParams.get('q') || '';
+  const exactParam = searchParams.get('exact') === '1';
   const [searchInput, setSearchInput] = useState(queryParam);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -61,12 +63,16 @@ export const SearchPage: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
   // Fetch search results from Spring Boot database API
   useEffect(() => {
     let isCancelled = false;
 
     async function executeSearch() {
       setIsLoading(true);
+      setLoadError(false);
       try {
         const data = await searchProductsApi({
           q: queryParam,
@@ -76,6 +82,7 @@ export const SearchPage: React.FC = () => {
           page,
           size: 20,
           sort: sortBy,
+          exact: exactParam,
         });
 
         if (!isCancelled) {
@@ -83,6 +90,7 @@ export const SearchPage: React.FC = () => {
         }
       } catch (err) {
         console.error('Search API request failed', err);
+        if (!isCancelled) setLoadError(true);
       } finally {
         if (!isCancelled) {
           setIsLoading(false);
@@ -95,12 +103,13 @@ export const SearchPage: React.FC = () => {
     return () => {
       isCancelled = true;
     };
-  }, [queryParam, selectedGender, selectedCategory, selectedColor, sortBy, page]);
+  }, [queryParam, exactParam, selectedGender, selectedCategory, selectedColor, sortBy, page, attempt]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setShowSuggestions(false);
     if (searchInput.trim()) {
+      recordSearch(searchInput.trim());
       setSearchParams({ q: searchInput.trim() });
     } else {
       setSearchParams({});
@@ -110,6 +119,7 @@ export const SearchPage: React.FC = () => {
   const handleSelectSuggestion = (suggestion: string) => {
     setSearchInput(suggestion);
     setShowSuggestions(false);
+    recordSearch(suggestion);
     setSearchParams({ q: suggestion });
   };
 
@@ -131,257 +141,261 @@ export const SearchPage: React.FC = () => {
     basePrice: item.basePrice,
     compareAtPrice: item.compareAtPrice,
     images: item.images && item.images.length > 0 ? item.images : [item.imageUrl || '/images/15970.jpg'],
-    variants: (item.availableSizes || ['S', 'M', 'L', 'XL']).map((sz, idx) => ({
+    // Sizes listed by the API are the ones in stock; per-size counts are not part of search results.
+    variants: (item.availableSizes || []).map((sz, idx) => ({
       id: `${item.id}-${idx}`,
       productId: item.id,
       sku: `${item.externalProductId || item.id}-${sz}`,
       size: sz as any,
       color: item.baseColour,
       price: item.basePrice,
-      stock: 20,
+      stock: item.inventory ?? 0,
       status: 'ACTIVE' as const,
     })),
     status: (item.status as any) || 'ACTIVE',
     badge: (item.badge as any) || undefined,
-    rating: 4.7,
-    reviewCount: 42,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    createdAt: '',
+    updatedAt: '',
   }));
 
   const totalElements = searchData?.totalElements || 0;
   const totalPages = searchData?.totalPages || 0;
   const isFallback = searchData?.fallback || false;
+  const correctedQuery = !isFallback ? searchData?.correctedQuery : null;
+
+  const chip = (active: boolean) =>
+    `inline-flex h-9 items-center whitespace-nowrap rounded-full border px-4 text-[13px] transition-colors ${
+      active ? 'border-ink bg-ink text-white' : 'border-line text-ink hover:border-ink'
+    }`;
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-      {/* Back button */}
-      <div className="mb-6">
-        <Link
-          to="/shop"
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f4f4f4] hover:bg-black hover:text-white text-xs font-semibold text-black transition-all group"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" />
-          <span>Back to Catalog</span>
+    <div className="mx-auto max-w-[1440px] px-4 pb-8 pt-6 sm:px-6 sm:pt-8 lg:px-8">
+      <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
+        <Link to="/" className="hover:text-ink">
+          Home
         </Link>
-      </div>
+        <span className="mx-2" aria-hidden="true">
+          /
+        </span>
+        <span className="text-ink">Search</span>
+      </nav>
 
-      {/* Header & Intelligent Search Bar */}
-      <div className="pb-8 mb-8 border-b border-[#e5e5e5]">
-        <div className="max-w-3xl">
-          <span className="text-xs uppercase font-bold tracking-widest text-[#8a8a8a] block mb-1">
-            INTELLIGENT CATALOG SEARCH
-          </span>
-          <h1 className="text-3xl sm:text-4xl font-extrabold uppercase tracking-tight text-black mb-4">
-            {queryParam ? `Search: "${queryParam}"` : 'Intelligent Product Search'}
-          </h1>
+      <header className="mt-6 max-w-3xl sm:mt-8">
+        <h1 className="font-display text-[40px] leading-[1.05] sm:text-[56px]">
+          {queryParam ? (
+            <>
+              <span className="text-muted">Results for </span>
+              {correctedQuery || queryParam}
+            </>
+          ) : (
+            'Search the store'
+          )}
+        </h1>
 
-          {/* Search Input with Autocomplete */}
-          <div ref={searchContainerRef} className="relative mt-2">
-            <form onSubmit={handleSearchSubmit} className="relative flex items-center">
-              <Search className="w-5 h-5 absolute left-4 text-[#8a8a8a] pointer-events-none" />
-              <input
-                type="text"
-                value={searchInput}
-                onChange={(e) => {
-                  setSearchInput(e.target.value);
-                  setShowSuggestions(true);
-                }}
-                onFocus={() => setShowSuggestions(true)}
-                placeholder="Try 'blak shirt', 'blk tshrt', 'mens casual', 'formal shoes'..."
-                className="w-full pl-12 pr-28 py-3.5 bg-[#f4f4f4] rounded-full text-sm font-medium text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black border border-transparent transition-all"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchInput('');
-                    setSearchParams({});
-                  }}
-                  className="absolute right-20 text-[#8a8a8a] hover:text-black p-1"
-                  aria-label="Clear input"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
+        <div ref={searchContainerRef} className="relative mt-6">
+          <form onSubmit={handleSearchSubmit} role="search" className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-4 h-5 w-5 text-muted" strokeWidth={1.5} />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setShowSuggestions(true);
+              }}
+              onFocus={() => setShowSuggestions(true)}
+              placeholder="Shirts, sneakers, kurtas, watches…"
+              aria-label="Search products"
+              className="h-14 w-full rounded-full border border-line-strong bg-white pl-12 pr-32 text-[15px] text-ink placeholder:text-muted hover:border-[#a8a6a1] focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink [&::-webkit-search-cancel-button]:hidden"
+            />
+            {searchInput && (
               <button
-                type="submit"
-                className="absolute right-2 px-4 py-2 bg-black hover:bg-[#2a2a2a] text-white rounded-full text-xs font-bold uppercase tracking-wider transition-all"
+                type="button"
+                onClick={() => {
+                  setSearchInput('');
+                  setSearchParams({});
+                }}
+                className="absolute right-24 flex h-9 w-9 items-center justify-center rounded-full text-muted hover:bg-paper hover:text-ink"
+                aria-label="Clear search"
               >
-                Search
+                <X className="h-4 w-4" />
               </button>
-            </form>
-
-            {/* Suggestions Popup */}
-            {showSuggestions && suggestions.length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-2xl shadow-xl border border-[#e5e5e5] p-2 z-30 animate-fade-in">
-                <span className="text-[10px] font-bold uppercase tracking-widest text-[#8a8a8a] px-3 py-1.5 block">
-                  Search Suggestions
-                </span>
-                {suggestions.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => handleSelectSuggestion(s)}
-                    className="w-full text-left px-3 py-2 text-xs font-medium text-black hover:bg-[#f4f4f4] rounded-xl flex items-center gap-2 transition-colors"
-                  >
-                    <Search className="w-3.5 h-3.5 text-[#8a8a8a]" />
-                    <span>{s}</span>
-                  </button>
-                ))}
-              </div>
             )}
-          </div>
+            <button
+              type="submit"
+              className="absolute right-2 h-10 rounded-full bg-ink px-5 text-sm font-medium text-white transition-colors hover:bg-[#2a2a2a]"
+            >
+              Search
+            </button>
+          </form>
+
+          {showSuggestions && suggestions.length > 0 && (
+            <div className="absolute left-0 right-0 top-full z-30 mt-2 rounded-2xl border border-line bg-white p-2 shadow-[0_12px_40px_-12px_rgba(0,0,0,0.18)]">
+              <p className="px-3 py-1.5 text-xs text-muted">Suggestions</p>
+              {suggestions.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => handleSelectSuggestion(s)}
+                  className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm text-ink hover:bg-paper"
+                >
+                  <Search className="h-4 w-4 text-muted" strokeWidth={1.5} />
+                  <span>{s}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        {/* Typo Tolerance or Fallback Alert Banner */}
+        {correctedQuery && queryParam && (
+          <p className="mt-4 text-sm text-body">
+            We searched for <span className="text-ink">{correctedQuery}</span> instead.{' '}
+            <Link
+              to={`/search?q=${encodeURIComponent(queryParam)}&exact=1`}
+              className="text-ink underline underline-offset-4"
+            >
+              Search for &ldquo;{queryParam}&rdquo; exactly
+            </Link>
+          </p>
+        )}
+
         {isFallback && queryParam && (
-          <div className="mt-4 p-4 rounded-xl bg-[#fafafa] border border-[#e5e5e5] flex items-center gap-3">
-            <Sparkles className="w-5 h-5 text-black flex-shrink-0" />
-            <div className="text-xs text-[#5e5e5e]">
-              <strong className="text-black block mb-0.5">No exact match for "{queryParam}"</strong>
-              We used typo-tolerant fuzzy matching and AI catalog ranking to show recommended pieces below.
-            </div>
+          <div className="mt-5 rounded-2xl bg-paper px-5 py-4 text-sm text-body">
+            <p className="text-ink">Nothing matched &ldquo;{queryParam}&rdquo;.</p>
+            <p className="mt-1">
+              Check the spelling or try a broader word like &ldquo;shirt&rdquo; or &ldquo;sneakers&rdquo;. Meanwhile, here
+              are some popular pieces.
+            </p>
           </div>
         )}
-      </div>
+      </header>
 
-      {/* Filter and Sort Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-6 mb-8 border-b border-[#f4f4f4]">
-        {/* Chips */}
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none pb-2 sm:pb-0">
-          <span className="text-xs font-bold uppercase text-[#8a8a8a] flex items-center gap-1 mr-1 flex-shrink-0">
-            <SlidersHorizontal className="w-3.5 h-3.5" /> Filters:
-          </span>
-
-          {/* Gender */}
+      {/* Filters and sort */}
+      <div className="sticky top-16 z-20 -mx-4 mt-8 flex flex-col gap-3 border-y border-line bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:flex-row lg:items-center lg:justify-between lg:px-8">
+        <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
           {['ALL', 'Men', 'Women'].map((g) => (
             <button
               key={g}
+              aria-pressed={selectedGender === g}
               onClick={() => {
                 setSelectedGender(g);
                 setPage(0);
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap ${
-                selectedGender === g
-                  ? 'bg-black text-white'
-                  : 'bg-[#f4f4f4] text-black hover:bg-[#e5e5e5]'
-              }`}
+              className={chip(selectedGender === g)}
             >
-              {g === 'ALL' ? 'All Genders' : g}
+              {g === 'ALL' ? 'Everyone' : g}
             </button>
           ))}
-
-          {/* Master Category */}
-          {['Apparel', 'Footwear', 'Accessories'].map((cat) => (
+          <span className="mx-1 h-5 w-px shrink-0 bg-line" aria-hidden="true" />
+          {[
+            ['Apparel', 'Clothing'],
+            ['Footwear', 'Footwear'],
+            ['Accessories', 'Accessories'],
+          ].map(([cat, label]) => (
             <button
               key={cat}
+              aria-pressed={selectedCategory === cat}
               onClick={() => {
                 setSelectedCategory(selectedCategory === cat ? 'ALL' : cat);
                 setPage(0);
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap ${
-                selectedCategory === cat
-                  ? 'bg-black text-white'
-                  : 'bg-[#f4f4f4] text-black hover:bg-[#e5e5e5]'
-              }`}
+              className={chip(selectedCategory === cat)}
             >
-              {cat}
+              {label}
             </button>
           ))}
         </div>
 
-        {/* Sort & Count */}
-        <div className="flex items-center justify-between sm:justify-end gap-3 text-xs">
-          <span className="text-[#5e5e5e]">
-            Showing <strong className="text-black">{products.length}</strong> of{' '}
-            <strong className="text-black">{totalElements}</strong> pieces
+        <div className="flex items-center justify-between gap-4 text-sm lg:justify-end">
+          <span className="text-body" aria-live="polite">
+            {totalElements} {totalElements === 1 ? 'result' : 'results'}
           </span>
-
-          <div className="flex items-center gap-2 bg-[#f4f4f4] px-3.5 py-1.5 rounded-full">
-            <span className="text-[#8a8a8a] font-medium hidden sm:inline">Sort:</span>
+          <label className="relative inline-flex min-h-11 items-center gap-2">
+            <span className="hidden text-muted sm:inline">Sort by</span>
             <select
               value={sortBy}
               onChange={(e) => {
                 setSortBy(e.target.value);
                 setPage(0);
               }}
-              className="bg-transparent font-bold text-black focus:outline-none cursor-pointer text-xs"
+              aria-label="Sort results"
+              className="cursor-pointer appearance-none bg-transparent py-2 pr-6 text-sm text-ink focus:outline-none"
             >
               <option value="recommended">Relevance</option>
-              <option value="price_asc">Price: Low to High</option>
-              <option value="price_desc">Price: High to Low</option>
-              <option value="newest">Newest Releases</option>
+              <option value="price_asc">Price, low to high</option>
+              <option value="price_desc">Price, high to low</option>
+              <option value="newest">Newest</option>
             </select>
-          </div>
+            <ChevronDown className="pointer-events-none absolute right-0 h-4 w-4" strokeWidth={1.5} />
+          </label>
         </div>
       </div>
 
-      {/* Main Content Area */}
-      {isLoading ? (
-        <div className="py-24 text-center">
-          <Loader2 className="w-8 h-8 animate-spin mx-auto text-black mb-3" />
-          <p className="text-xs font-bold uppercase tracking-wider text-[#8a8a8a]">
-            Searching database catalog...
-          </p>
-        </div>
-      ) : products.length === 0 ? (
-        <div className="py-20 text-center max-w-md mx-auto">
-          <div className="w-16 h-16 rounded-full bg-[#f4f4f4] flex items-center justify-center mx-auto mb-4 text-[#8a8a8a]">
-            <Search className="w-7 h-7" />
+      <div className="mt-8">
+        {isLoading ? (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-8 sm:gap-x-5 md:grid-cols-3 xl:grid-cols-4" aria-busy="true" aria-label="Loading results">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i}>
+                <div className="aspect-[4/5] animate-pulse rounded-2xl bg-paper" />
+                <div className="mt-3 h-4 w-3/4 animate-pulse rounded bg-paper" />
+                <div className="mt-2 h-3 w-1/2 animate-pulse rounded bg-paper" />
+              </div>
+            ))}
           </div>
-          <h2 className="text-xl font-bold uppercase tracking-tight text-black mb-2">
-            No Catalog Matches Found
-          </h2>
-          <p className="text-xs text-[#5e5e5e] mb-6 leading-relaxed">
-            We searched across product titles, article types, categories, and colors. Try adjusting your query or resetting filters.
-          </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              setSearchInput('');
-              setSearchParams({});
-              setSelectedGender('ALL');
-              setSelectedCategory('ALL');
-              setSelectedColor('ALL');
-            }}
-          >
-            Reset All Filters
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-12">
-          <ProductGrid products={products} />
-
-          {/* Pagination Controls */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-2 pt-8 border-t border-[#e5e5e5]">
-              <button
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
-                disabled={page === 0}
-                className="p-2 rounded-full border border-[#e5e5e5] bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed hover:bg-black hover:text-white transition-all"
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <span className="text-xs font-bold text-[#5e5e5e] px-4">
-                Page {page + 1} of {totalPages}
-              </span>
-
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                disabled={page >= totalPages - 1}
-                className="p-2 rounded-full border border-[#e5e5e5] bg-white text-black disabled:opacity-30 disabled:cursor-not-allowed hover:bg-black hover:text-white transition-all"
-                aria-label="Next page"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+        ) : loadError ? (
+          <div role="alert" className="mx-auto max-w-md py-20 text-center">
+            <h2 className="font-display text-[32px] leading-none">Search isn&rsquo;t responding.</h2>
+            <p className="mt-3 text-sm text-body">Check your connection and try again.</p>
+            <Button variant="secondary" className="mt-6" onClick={() => setAttempt((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        ) : products.length === 0 ? (
+          <div className="mx-auto max-w-md py-20 text-center">
+            <h2 className="font-display text-[32px] leading-none">Nothing matches these filters.</h2>
+            <p className="mt-3 text-sm text-body">Try removing a filter or searching for something broader.</p>
+            <Button
+              variant="secondary"
+              className="mt-6"
+              onClick={() => {
+                setSearchInput('');
+                setSearchParams({});
+                setSelectedGender('ALL');
+                setSelectedCategory('ALL');
+                setSelectedColor('ALL');
+              }}
+            >
+              Clear search and filters
+            </Button>
+          </div>
+        ) : (
+          <>
+            <ProductGrid products={products} priorityCount={4} />
+            {totalPages > 1 && (
+              <nav aria-label="Pagination" className="mt-14 flex items-center justify-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  disabled={page === 0}
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-line text-ink transition-colors hover:border-ink disabled:cursor-not-allowed disabled:opacity-30"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="px-4 text-sm text-body">
+                  Page {page + 1} of {totalPages}
+                </span>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  disabled={page >= totalPages - 1}
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-line text-ink transition-colors hover:border-ink disabled:cursor-not-allowed disabled:opacity-30"
+                  aria-label="Next page"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </nav>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 };

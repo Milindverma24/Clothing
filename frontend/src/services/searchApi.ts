@@ -1,4 +1,4 @@
-const API_BASE = 'http://localhost:8080/api';
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
 
 export interface SearchProductItem {
   id: string | number;
@@ -48,6 +48,8 @@ export interface SearchParams {
   page?: number;
   size?: number;
   sort?: string;
+  /** Search the text exactly as typed, skipping spelling correction. */
+  exact?: boolean;
 }
 
 export async function searchProductsApi(params: SearchParams): Promise<SearchResponseData> {
@@ -64,6 +66,7 @@ export async function searchProductsApi(params: SearchParams): Promise<SearchRes
   if (params.page !== undefined) query.set('page', params.page.toString());
   if (params.size !== undefined) query.set('size', params.size.toString());
   if (params.sort) query.set('sort', params.sort);
+  if (params.exact) query.set('exact', 'true');
 
   const res = await fetch(`${API_BASE}/products/search?${query.toString()}`);
   if (!res.ok) {
@@ -79,4 +82,33 @@ export async function getSearchSuggestionsApi(q: string): Promise<string[]> {
   if (!res.ok) return [];
   const json = await res.json();
   return json.data || [];
+}
+
+export interface InstantSearchFacet {
+  value: string;
+  label: string;
+  count: number;
+}
+
+/** Everything the header search shows while the shopper types. */
+export interface InstantSearchData {
+  query: string;
+  /** What was searched instead when the text looked misspelled. */
+  correctedQuery: string | null;
+  /** True when nothing matched and `products` are popular pieces instead. */
+  fallback: boolean;
+  total: number;
+  suggestions: string[];
+  productTypes: InstantSearchFacet[];
+  products: SearchProductItem[];
+}
+
+export async function getInstantSearchApi(q: string, limit = 6, signal?: AbortSignal): Promise<InstantSearchData> {
+  const params = new URLSearchParams({ q: q.trim(), limit: String(limit) });
+  const res = await fetch(`${API_BASE}/products/search/instant?${params.toString()}`, { signal });
+  if (!res.ok) {
+    throw new Error('Search is unavailable right now.');
+  }
+  const json = await res.json();
+  return json.data;
 }

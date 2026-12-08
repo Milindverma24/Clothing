@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { Lock, Eye, EyeOff, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
+import { AuthField, AuthShell, FormError } from '../../components/auth/AuthShell';
 import { resetPasswordApi } from '../../services/authApi';
 
 export const ResetPasswordPage: React.FC = () => {
@@ -47,111 +48,73 @@ export const ResetPasswordPage: React.FC = () => {
     }
   };
 
+  const toggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword(!showPassword)}
+      className="flex h-10 w-10 items-center justify-center rounded-full text-muted hover:text-ink"
+      aria-label={showPassword ? 'Hide passwords' : 'Show passwords'}
+    >
+      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  );
+
   return (
-    <div className="min-h-[80vh] flex items-center justify-center px-4 py-12">
-      <div className="w-full max-w-md bg-white border border-[#e5e5e5] rounded-3xl p-8 sm:p-10 shadow-sm">
-        <div className="text-center mb-8">
-          <Link to="/" className="inline-flex items-center gap-2 mb-4 group" aria-label="Nova Home">
-            <img src="/shirt.png" alt="Nova Logo" className="w-8 h-8 object-contain" />
-            <img
-              src="/nova-calligraphy.png"
-              srcSet="/nova-calligraphy.png 1x, /nova-calligraphy@2x.png 2x"
-              alt="Nova"
-              className="h-8 w-auto object-contain"
-            />
+    <AuthShell
+      title={success ? 'Password updated' : 'Choose a new password'}
+      intro={success ? 'Taking you to sign in…' : 'Use at least 6 characters. You will sign in with it next time.'}
+      footer={
+        <Link to="/login" className="text-ink underline underline-offset-4">
+          Back to sign in
+        </Link>
+      }
+    >
+      {success ? (
+        <Link
+          to="/login"
+          className="flex min-h-12 w-full items-center justify-center rounded-full bg-ink text-[15px] font-medium text-white"
+        >
+          Sign in now
+        </Link>
+      ) : !token ? (
+        <FormError>
+          This reset link is missing its code. Request a new one from{' '}
+          <Link to="/forgot-password" className="underline underline-offset-4">
+            the reset page
           </Link>
-          <h1 className="text-2xl sm:text-3xl font-extrabold uppercase tracking-tight text-black">
-            Set New Password
-          </h1>
-          <p className="text-xs text-[#5e5e5e] mt-1.5">
-            Choose a strong password to secure your account.
-          </p>
-        </div>
-
-        {error && (
-          <div className="mb-4 p-3 rounded-xl bg-[#fff2f2] border border-[#fecaca] text-[#b91c1c] text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {success ? (
-          <div className="p-6 rounded-2xl bg-[#f0fdf4] border border-[#bbf7d0] text-center space-y-3">
-            <CheckCircle2 className="w-10 h-10 text-[#16a34a] mx-auto" />
-            <h3 className="font-bold text-sm text-black">Password Reset Successfully</h3>
-            <p className="text-xs text-[#4b5563]">
-              Your password has been updated. Redirecting you to sign in...
-            </p>
-            <div className="pt-2">
-              <Link
-                to="/login"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-black uppercase tracking-wider hover:underline"
-              >
-                <span>Sign In Now</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-[11px] font-bold text-black uppercase mb-1">
-                New Password (Min 6 Characters)
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#8a8a8a] absolute left-3.5 top-3" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black transition-all"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-2.5 text-[#8a8a8a] hover:text-black transition-colors"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-bold text-black uppercase mb-1">
-                Confirm New Password
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#8a8a8a] absolute left-3.5 top-3" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-10 pr-4 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black transition-all"
-                />
-              </div>
-            </div>
-
+          .
+        </FormError>
+      ) : (
+        <>
+          {error && <FormError>{error}</FormError>}
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+            <AuthField
+              label="New password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              required
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              trailing={toggle}
+            />
+            <AuthField
+              label="Confirm new password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              required
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3.5 bg-black hover:bg-[#222222] text-white rounded-full text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
+              className="min-h-12 w-full rounded-full bg-ink text-[15px] font-medium text-white transition-colors hover:bg-[#2a2a2a] disabled:opacity-60"
             >
-              {loading ? (
-                <span>Updating Password...</span>
-              ) : (
-                <>
-                  <span>Save Password</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
-              )}
+              {loading ? 'Saving…' : 'Save new password'}
             </button>
           </form>
-        )}
-      </div>
-    </div>
+        </>
+      )}
+    </AuthShell>
   );
 };

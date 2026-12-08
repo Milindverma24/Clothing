@@ -10,7 +10,9 @@ import java.util.List;
 @Entity
 @Table(name = "orders", indexes = {
     @Index(name = "idx_orders_customer_email", columnList = "customer_email"),
-    @Index(name = "idx_orders_order_number", columnList = "order_number", unique = true)
+    @Index(name = "idx_orders_order_number", columnList = "order_number", unique = true),
+    @Index(name = "idx_orders_status", columnList = "status"),
+    @Index(name = "idx_orders_created_at", columnList = "created_at")
 })
 public class Order {
 
@@ -58,7 +60,9 @@ public class Order {
     @Column(name = "coupon_code")
     private String couponCode;
 
-    private String status = "CONFIRMED"; // PENDING, CONFIRMED, PROCESSING, PACKED, SHIPPED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED
+    // PENDING, CONFIRMED, PROCESSING, PACKED, SHIPPED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED,
+    // RETURN_PENDING_APPROVAL, RETURN_APPROVED, RETURNED, REFUNDED (legacy: RETURN_REQUESTED). See OrderStatusPolicy.
+    private String status = "CONFIRMED";
 
     @Column(name = "payment_method")
     private String paymentMethod;
@@ -111,7 +115,9 @@ public class Order {
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    // Batch-load items for a page of orders in one query instead of one per order.
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
+    @org.hibernate.annotations.BatchSize(size = 50)
     private List<OrderItem> items = new ArrayList<>();
 
     public Order() {}

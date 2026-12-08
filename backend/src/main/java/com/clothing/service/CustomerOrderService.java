@@ -21,7 +21,6 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 @Service
 public class CustomerOrderService {
@@ -31,19 +30,22 @@ public class CustomerOrderService {
     private final ProductRepository productRepository;
     private final UserNotificationRepository notificationRepository;
     private final CouponService couponService;
+    private final ReturnWorkflowService returnWorkflowService;
 
     public CustomerOrderService(
         OrderRepository orderRepository,
         UserRepository userRepository,
         ProductRepository productRepository,
         UserNotificationRepository notificationRepository,
-        CouponService couponService
+        CouponService couponService,
+        ReturnWorkflowService returnWorkflowService
     ) {
         this.orderRepository = orderRepository;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
         this.notificationRepository = notificationRepository;
         this.couponService = couponService;
+        this.returnWorkflowService = returnWorkflowService;
     }
 
     @Transactional(readOnly = true)
@@ -87,73 +89,6 @@ public class CustomerOrderService {
             .orElseThrow(() -> new ApiException("Order not found with reference: " + search));
     }
 
-    @Transactional
-    public Order updateOrderStatus(Long orderId, String newStatus) {
-        return updateOrderStatus(String.valueOf(orderId), newStatus);
-    }
-
-    @Transactional
-    public Order updateOrderStatus(String idOrOrderNumber, String newStatus) {
-        Order order = findOrderByIdOrReference(idOrOrderNumber);
-        String cleanStatus = newStatus.trim().toUpperCase();
-        order.setStatus(cleanStatus);
-        order = orderRepository.save(order);
-
-        if (order.getUser() != null) {
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Order Status Updated #" + order.getOrderNumber(),
-                "Your order status is now: " + cleanStatus,
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
-        }
-
-        return order;
-    }
-
-    @Transactional
-    public Order updateOrderReturnStatus(Long orderId, String newReturnStatus) {
-        return updateOrderReturnStatus(String.valueOf(orderId), newReturnStatus);
-    }
-
-    @Transactional
-    public Order updateOrderReturnStatus(String idOrOrderNumber, String newReturnStatus) {
-        Order order = findOrderByIdOrReference(idOrOrderNumber);
-
-        String cleanStatus = newReturnStatus.trim().toUpperCase();
-        order.setReturnStatus(cleanStatus);
-
-        if ("APPROVED".equalsIgnoreCase(cleanStatus) || "RETURNED".equalsIgnoreCase(cleanStatus) || "REFUNDED".equalsIgnoreCase(cleanStatus)) {
-            order.setStatus(cleanStatus.equalsIgnoreCase("APPROVED") ? "RETURNED" : cleanStatus);
-            if ("ADMIN_PENDING".equalsIgnoreCase(order.getApprovalType()) || "NONE".equalsIgnoreCase(order.getApprovalType()) || order.getApprovalType() == null) {
-                order.setApprovalType("ADMIN_APPROVED");
-            }
-            if (order.getRefundReference() == null || order.getRefundReference().startsWith("RF-PENDING")) {
-                order.setRefundReference("RF-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-            }
-            if (order.getReturnTrackingNumber() == null || order.getReturnTrackingNumber().startsWith("RET-PENDING")) {
-                order.setReturnTrackingNumber("RET-TRK-" + (System.currentTimeMillis() % 1000000));
-            }
-        } else if ("REJECTED".equalsIgnoreCase(cleanStatus)) {
-            order.setApprovalType("REJECTED");
-        }
-
-        order = orderRepository.save(order);
-
-        if (order.getUser() != null) {
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Return Request Update #" + order.getOrderNumber(),
-                "Your return status for order #" + order.getOrderNumber() + " has been updated to: " + cleanStatus + (order.getRefundReference() != null ? " (Refund Ref: " + order.getRefundReference() + ")" : ""),
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
-        }
-
-        return order;
-    }
-
     @Transactional(readOnly = true)
     public Order trackOrderByNumber(String trackingOrOrderNumber) {
         return orderRepository.findByTrackingNumber(trackingOrOrderNumber.trim())
@@ -176,16 +111,7 @@ public class CustomerOrderService {
             throw new ApiException("Order reference is required to initiate a return");
         }
 
-        if (!"DELIVERED".equalsIgnoreCase(order.getStatus()) && !"CONFIRMED".equalsIgnoreCase(order.getStatus()) && !"SHIPPED".equalsIgnoreCase(order.getStatus())) {
-            throw new ApiException("Order is not currently eligible for return request (Status: " + order.getStatus() + ")");
-        }
-
-        // 1. Enforce 14-day return window in code
-        if (order.getCreatedAt() != null && order.getCreatedAt().isBefore(LocalDateTime.now().minusDays(14))) {
-            throw new ApiException("Return window has expired. Orders can only be returned within 14 days of purchase.");
-        }
-
-        // 2. Validate non-returnable categories (hygiene, sleepwear, intimate apparel)
+        // 1. Non-returnable categories (hygiene, sleepwear, intimate apparel)
         if (order.getItems() != null && !order.getItems().isEmpty()) {
             boolean hasNonReturnable = order.getItems().stream().anyMatch(item -> {
                 String name = item.getProductName() != null ? item.getProductName().toLowerCase() : "";
@@ -196,70 +122,35 @@ public class CustomerOrderService {
             }
         }
 
-        // 3. Validate UPI ID format if provided
+        // 2. Validate UPI ID format if provided
+        String cleanUpi = null;
         if (request.getUpiId() != null && !request.getUpiId().isBlank()) {
-            String cleanUpi = request.getUpiId().trim();
+            cleanUpi = request.getUpiId().trim();
             if (!cleanUpi.matches("^[\\w.-]+@[\\w.-]+$")) {
                 throw new ApiException("Invalid UPI ID format. Please provide a valid UPI ID like username@bank or mobile@upi.");
             }
+        }
+
+        // 3. Eligibility, duplicate check, the ₹5,000 rule (on the stored order total, never the client's
+        //    refundAmount), the return record, stock and notifications all happen in the shared workflow.
+        String source = request.getReturnSource() != null && !request.getReturnSource().isBlank()
+            ? request.getReturnSource().trim()
+            : ReturnWorkflowService.SOURCE_WEB_PORTAL;
+        returnWorkflowService.submitReturnForOrder(userId, order, request.getReason(), request.getComment(), source);
+
+        // 4. Portal-only refund destination and pickup details
+        if (cleanUpi != null) {
             order.setRefundUpiId(cleanUpi);
         }
-
-        // 4. Compute refund amount
-        BigDecimal refundAmt = (request.getRefundAmount() != null && request.getRefundAmount().compareTo(BigDecimal.ZERO) > 0)
-            ? request.getRefundAmount()
-            : (order.getTotal() != null ? order.getTotal() : BigDecimal.ZERO);
-        order.setRefundAmount(refundAmt);
-
-        order.setReturnReason(request.getReason());
-        order.setReturnComment(request.getComment());
-        if (request.getReturnSource() != null && !request.getReturnSource().isBlank()) {
-            order.setReturnSource(request.getReturnSource().trim());
-        } else {
-            order.setReturnSource("WEB_PORTAL");
-        }
-
-        // 5. Pickup address and schedule
         if (request.getPickupAddress() != null && !request.getPickupAddress().isBlank()) {
             order.setPickupAddress(request.getPickupAddress().trim());
-        } else {
+        } else if (order.getPickupAddress() == null) {
             order.setPickupAddress(order.getShippingAddress() != null ? order.getShippingAddress() : "Customer Address on File");
         }
-
         if (request.getPickupDate() != null) {
             order.setPickupDate(request.getPickupDate());
-        } else {
+        } else if (order.getPickupDate() == null) {
             order.setPickupDate(LocalDateTime.now().plusDays(1).withHour(11).withMinute(0));
-        }
-
-        // 6. Hard safety check: Enforce ₹5,000 threshold in plain code
-        BigDecimal THRESHOLD = new BigDecimal("5000.00");
-        if (refundAmt.compareTo(THRESHOLD) <= 0) {
-            order.setReturnStatus("APPROVED");
-            order.setApprovalType("AUTONOMOUS");
-            order.setRefundReference("RF-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-            order.setReturnTrackingNumber("RET-TRK-" + (System.currentTimeMillis() % 1000000));
-
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Return & Refund Approved",
-                "Your return for Order #" + order.getOrderNumber() + " has been autonomously approved! Refund of ₹" + refundAmt + " will be credited to " + (order.getRefundUpiId() != null ? order.getRefundUpiId() : "original payment method") + ". Courier pickup scheduled.",
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
-        } else {
-            order.setReturnStatus("AWAITING_APPROVAL");
-            order.setApprovalType("ADMIN_PENDING");
-            order.setRefundReference("RF-PENDING-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
-            order.setReturnTrackingNumber("RET-PENDING-" + (System.currentTimeMillis() % 1000000));
-
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Return Under Atelier Review",
-                "Your return request of ₹" + refundAmt + " for Order #" + order.getOrderNumber() + " has been received and routed to our supervisor team for high-value authorization.",
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
         }
 
         return orderRepository.save(order);
@@ -272,65 +163,6 @@ public class CustomerOrderService {
         }
         request.setTrackingOrOrderNumber(trackingOrOrderNumber.trim());
         return requestReturn(userId, null, request);
-    }
-
-    @Transactional
-    public Order adminApproveReturn(Long orderId) {
-        return adminApproveReturn(String.valueOf(orderId));
-    }
-
-    @Transactional
-    public Order adminApproveReturn(String idOrOrderNumber) {
-        Order order = findOrderByIdOrReference(idOrOrderNumber);
-        order.setReturnStatus("APPROVED");
-        order.setApprovalType("ADMIN_APPROVED");
-        order.setStatus("RETURNED");
-        if (order.getRefundReference() == null || order.getRefundReference().startsWith("RF-PENDING")) {
-            order.setRefundReference("RF-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-        }
-        if (order.getReturnTrackingNumber() == null || order.getReturnTrackingNumber().startsWith("RET-PENDING")) {
-            order.setReturnTrackingNumber("RET-TRK-" + (System.currentTimeMillis() % 1000000));
-        }
-        order = orderRepository.save(order);
-
-        if (order.getUser() != null) {
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Return & Refund Authorized #" + order.getOrderNumber(),
-                "Your return request for Order #" + order.getOrderNumber() + " has been approved! Refund of ₹" + (order.getRefundAmount() != null ? order.getRefundAmount() : order.getTotal()) + " is authorized (Refund Ref: " + order.getRefundReference() + "). Courier pickup tracking: " + order.getReturnTrackingNumber() + ".",
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
-        }
-
-        return order;
-    }
-
-    @Transactional
-    public Order adminRejectReturn(Long orderId, String rejectionReason) {
-        return adminRejectReturn(String.valueOf(orderId), rejectionReason);
-    }
-
-    @Transactional
-    public Order adminRejectReturn(String idOrOrderNumber, String rejectionReason) {
-        Order order = findOrderByIdOrReference(idOrOrderNumber);
-        order.setReturnStatus("REJECTED");
-        order.setApprovalType("REJECTED");
-        String note = rejectionReason != null && !rejectionReason.isBlank() ? rejectionReason.trim() : "Return policy requirements not met";
-        order.setReturnComment((order.getReturnComment() != null ? order.getReturnComment() + " | " : "") + "Rejected by admin: " + note);
-        order = orderRepository.save(order);
-
-        if (order.getUser() != null) {
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Return Request Not Approved #" + order.getOrderNumber(),
-                "Your return request for Order #" + order.getOrderNumber() + " was not approved. Reason: " + note,
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
-        }
-
-        return order;
     }
 
     @Transactional
@@ -372,9 +204,7 @@ public class CustomerOrderService {
                 String size = (String) rawItem.getOrDefault("size", "M");
                 String color = (String) rawItem.getOrDefault("color", "Black");
 
-                Product product = productRepository.findById(productId)
-                    .or(() -> productRepository.findByExternalProductId(productId))
-                    .orElse(null);
+                Product product = productRepository.findByClientId(productId).orElse(null);
 
                 BigDecimal price = product != null ? product.getBasePrice() : new BigDecimal(1499);
                 BigDecimal itemTotal = price.multiply(BigDecimal.valueOf(qty));

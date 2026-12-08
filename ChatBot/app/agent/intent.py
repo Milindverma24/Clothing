@@ -30,6 +30,8 @@ class IntentDetector:
 
     def detect(self, message: str) -> IntentDetectionResult:
         text = message.lower().strip()
+        # Strip emojis/decorative symbols for reliable phrase matching & search queries
+        clean_text = " ".join(re.sub(r"[^\w\s/'\".,-]", " ", text).split())
         entities: Dict[str, Any] = {}
 
         # 1. Price extraction (under 1500, below 2k, etc.)
@@ -89,36 +91,42 @@ class IntentDetector:
             entities["upi_id"] = upi_match.group(1)
 
         # 8. Size flow entity extraction
-        if "men / boys" in text or "men" in text or "man" in text:
+        if "men / boys" in clean_text or re.search(r"\b(?:men|man)\b", clean_text) or clean_text == "size_gender_men":
             entities["size_gender"] = "MEN"
-        elif "women / girls" in text or "women" in text or "woman" in text:
+        elif "women / girls" in clean_text or re.search(r"\b(?:women|woman)\b", clean_text) or clean_text == "size_gender_women":
             entities["size_gender"] = "WOMEN"
-        elif "boy" in text:
+        elif re.search(r"\bboys?\b", clean_text):
             entities["size_gender"] = "BOYS"
             entities["size_audience"] = "KIDS"
-        elif "girl" in text:
+        elif re.search(r"\bgirls?\b", clean_text):
             entities["size_gender"] = "GIRLS"
             entities["size_audience"] = "KIDS"
 
-        if "kid" in text or "child" in text:
+        if re.search(r"\b(?:kid|kids|child|children)\b", clean_text) or clean_text == "size_audience_kids":
             entities["size_audience"] = "KIDS"
             if entities.get("size_gender") == "MEN":
                 entities["size_gender"] = "BOYS"
             elif entities.get("size_gender") == "WOMEN":
                 entities["size_gender"] = "GIRLS"
-        elif "adult" in text or "grown" in text:
+        elif re.search(r"\b(?:adult|adults|grown)\b", clean_text) or clean_text == "size_audience_adult":
             entities["size_audience"] = "ADULT"
             if entities.get("size_gender") == "BOYS":
                 entities["size_gender"] = "MEN"
             elif entities.get("size_gender") == "GIRLS":
                 entities["size_gender"] = "WOMEN"
 
-        if re.search(r"\b(?:shirt|shirts|t-shirt|tshirt|tee|tees|top|tops|polo)\b", text):
-            entities["size_category"] = "SHIRT"
-        elif re.search(r"\b(?:trouser|trousers|pant|pants|jean|jeans|bottom|chinos)\b", text):
-            entities["size_category"] = "TROUSER"
-        elif re.search(r"\b(?:dress|dresses)\b", text):
+        if clean_text in ["size_cat_top", "tops / shirts"] or re.search(r"\btops?\b", clean_text):
+            entities["size_category"] = "TOP"
+        elif clean_text in ["size_cat_dress", "dresses"] or re.search(r"\b(?:dress|dresses)\b", clean_text):
             entities["size_category"] = "DRESS"
+        elif clean_text in ["size_cat_trouser", "trousers / jeans"]:
+            entities["size_category"] = "TROUSER"
+        elif clean_text in ["size_cat_jeans", "jeans / trousers"] or re.search(r"\b(?:jean|jeans)\b", clean_text):
+            entities["size_category"] = "JEANS"
+        elif re.search(r"\b(?:trouser|trousers|pant|pants|bottom|chinos)\b", clean_text):
+            entities["size_category"] = "TROUSER"
+        elif clean_text in ["size_cat_shirt", "shirt / t-shirt"] or re.search(r"\b(?:shirt|shirts|t-shirt|tshirt|tee|tees|polo)\b", clean_text):
+            entities["size_category"] = "SHIRT"
 
         if re.search(r"\b(?:cm|centimeter|centimeters)\b", text):
             entities["unit"] = "CM"
@@ -228,19 +236,27 @@ class IntentDetector:
             "choose my size", "find my size", "which size", "what is the size",
             "help me choose a size", "what size am i", "what size should i",
             "size recommendation", "my size", "check size", "switch to women",
-            "switch to men", "switch_to_women", "switch_to_men", "view_size_chart"
+            "switch to men", "switch_to_women", "switch_to_men", "view_size_chart",
+            "change category", "change size category", "size_change_cat"
         ]
-        if "switch" in text:
+        if "switch" in clean_text:
             entities["switch_gender"] = True
+        if "change category" in clean_text or clean_text == "size_change_cat":
+            entities["change_category"] = True
 
-        is_size_query = any(p in text for p in size_triggers) or (
-            ("size" in text or "measure" in text) and any(w in text for w in ["buy", "get", "choose", "help", "show", "chart", "guide", "fit", "find", "am i", "should i"])
+        is_size_query = any(p in clean_text for p in size_triggers) or (
+            ("size" in clean_text or "measure" in clean_text) and any(w in clean_text for w in ["buy", "get", "choose", "help", "show", "chart", "guide", "fit", "find", "am i", "should i"])
         ) or (
-            text in ["men / boys", "women / girls", "men", "women", "boys", "girls", "adult", "kids", "shirt / t-shirt", "trousers / jeans", "tops / shirts", "dresses", "find my size", "switch to women / girls", "switch to men / boys"]
-        ) or text.startswith("size_") or text.startswith("measure_") or text.startswith("select_size_") or text.startswith("switch_") or (
+            clean_text in [
+                "men / boys", "women / girls", "men", "women", "boys", "girls",
+                "adult", "kids", "shirt / t-shirt", "trousers / jeans",
+                "tops / shirts", "dresses", "jeans / trousers", "find my size",
+                "switch to women / girls", "switch to men / boys", "change category"
+            ]
+        ) or clean_text.startswith("size_") or clean_text.startswith("measure_") or clean_text.startswith("select_size_") or clean_text.startswith("switch_") or (
             "selected_size" in entities
         ) or (
-            "measurements" in entities and any(w in text for w in ["chest", "waist", "bust", "hip", "inch", "inches", "cm"])
+            "measurements" in entities and any(w in clean_text for w in ["chest", "waist", "bust", "hip", "inch", "inches", "cm"])
         )
 
         if is_size_query:
@@ -255,15 +271,15 @@ class IntentDetector:
             return IntentDetectionResult(intent=IntentType.SHIPPING_QUESTION, confidence=0.93, entities=entities)
 
         # Product Search & Discovery (if apparel terms, color, price or specific query present)
-        has_apparel_cue = any(k in text for k in self.APPAREL_KEYWORDS) or "color" in entities or "category" in entities or "max_price" in entities
-        clean_query = self._build_search_query(text, entities)
+        has_apparel_cue = any(k in clean_text for k in self.APPAREL_KEYWORDS) or "color" in entities or "category" in entities or "max_price" in entities
+        clean_query = self._build_search_query(clean_text, entities)
         entities["query"] = clean_query
 
-        if has_apparel_cue or any(c in text for c in ["show", "find", "search", "buy", "check", "need"]):
+        if has_apparel_cue or any(c in clean_text for c in ["show", "find", "search", "buy", "check", "need"]):
             return IntentDetectionResult(intent=IntentType.PRODUCT_SEARCH, confidence=0.90, entities=entities)
 
         # General Conversational Question
-        return IntentDetectionResult(intent=IntentType.GENERAL_QUESTION, confidence=0.85, entities={"query": text})
+        return IntentDetectionResult(intent=IntentType.GENERAL_QUESTION, confidence=0.85, entities={"query": clean_text or text})
 
     def _extract_price(self, text: str) -> Optional[float]:
         """Extracts max price from natural language queries."""

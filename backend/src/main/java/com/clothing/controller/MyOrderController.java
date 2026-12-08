@@ -3,6 +3,7 @@ package com.clothing.controller;
 import com.clothing.dto.*;
 import com.clothing.security.UserPrincipal;
 import com.clothing.service.OrderLifecycleService;
+import com.clothing.service.ReturnWorkflowService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -15,9 +16,26 @@ import java.util.List;
 public class MyOrderController {
 
     private final OrderLifecycleService orderLifecycleService;
+    private final ReturnWorkflowService returnWorkflowService;
 
-    public MyOrderController(OrderLifecycleService orderLifecycleService) {
+    public MyOrderController(OrderLifecycleService orderLifecycleService, ReturnWorkflowService returnWorkflowService) {
         this.orderLifecycleService = orderLifecycleService;
+        this.returnWorkflowService = returnWorkflowService;
+    }
+
+    /**
+     * RETURN ORDER FLOW: the customer's orders for the AI concierge "Return Order" action,
+     * with server-computed eligibility and whether admin approval will be needed.
+     * GET /api/my/orders/returnable
+     */
+    @GetMapping("/returnable")
+    public ResponseEntity<ApiResponse<List<ReturnCandidateDTO>>> getReturnableOrders(
+        @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(ApiResponse.ok(returnWorkflowService.getReturnCandidates(principal.getId())));
     }
 
     /**
@@ -87,7 +105,8 @@ public class MyOrderController {
     }
 
     /**
-     * 9. RETURN ORDER: Transactional return workflow.
+     * 9. RETURN ORDER: Transactional return workflow. Orders up to ₹5,000 are approved immediately;
+     * above that the request waits for admin approval. Used by the chat widget and the AI agent.
      * POST /api/my/orders/{orderId}/return
      */
     @PostMapping("/{orderId}/return")
@@ -100,7 +119,14 @@ public class MyOrderController {
         if (principal == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        ReturnOrderResponseDTO response = orderLifecycleService.returnOrder(principal.getId(), orderId, request, idempotencyKey);
+        ReturnOrderResponseDTO response = returnWorkflowService.submitReturn(
+            principal.getId(),
+            orderId,
+            request != null ? request.getReason() : null,
+            request != null ? request.getComment() : null,
+            ReturnWorkflowService.SOURCE_AI_CONCIERGE,
+            idempotencyKey
+        );
         return ResponseEntity.ok(ApiResponse.ok(response, response.getMessage()));
     }
 }

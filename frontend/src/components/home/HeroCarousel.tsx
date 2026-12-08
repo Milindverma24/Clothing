@@ -1,162 +1,198 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Button } from '../ui/Button';
+import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import { cn } from '../../utils/cn';
 
-export interface HeroSlide {
+interface HeroSlide {
   id: string;
-  badge: string;
+  kicker: string;
   title: string;
-  subtitle: string;
-  primaryCtaText: string;
-  primaryCtaLink: string;
-  secondaryCtaText: string;
-  secondaryCtaLink: string;
-  imageUrl: string;
+  body: string;
+  primary: { label: string; to: string };
+  secondary: { label: string; to: string };
+  image: string;
+  alt: string;
 }
 
-const HERO_SLIDES: HeroSlide[] = [
+const SLIDES: HeroSlide[] = [
   {
-    id: 'built-for-movement',
-    badge: 'NEW SEASON 2026',
-    title: 'BUILT FOR MOVEMENT.',
-    subtitle: 'Restrained monochrome aesthetics engineered with heavyweight organic fabrics. Precision silhouettes designed to hold shape everywhere.',
-    primaryCtaText: 'Shop Men',
-    primaryCtaLink: '/shop/men',
-    secondaryCtaText: 'Shop Women',
-    secondaryCtaLink: '/shop/women',
-    imageUrl: '/images/hero-campaign.jpg',
+    id: 'tailoring',
+    kicker: 'The new season',
+    title: 'Tailoring, kept simple.',
+    body: 'Shirts, trousers and outerwear that work as hard on a Monday as they do on a Saturday.',
+    primary: { label: 'Shop women', to: '/shop/women' },
+    secondary: { label: 'Shop men', to: '/shop/men' },
+    image: '/images/hero-campaign.jpg',
+    alt: 'Two models in a white structured jacket and a long black coat',
   },
   {
-    id: 'refined-tailoring',
-    badge: 'STUDIO COLLECTION',
-    title: 'REFINED TAILORING.',
-    subtitle: 'Architectural double-breasted long coats and fluid monochrome trousers. Redefining modern formal silhouettes with understated luxury.',
-    primaryCtaText: 'Explore Collection',
-    primaryCtaLink: '/collections',
-    secondaryCtaText: 'Shop All Pieces',
-    secondaryCtaLink: '/shop',
-    imageUrl: '/images/hero-campaign-tailoring.jpg',
+    id: 'essentials',
+    kicker: 'Essentials',
+    title: 'The everyday uniform.',
+    body: 'T-shirts, sweatshirts and easy trousers you will reach for on repeat.',
+    primary: { label: 'Shop essentials', to: '/collections/essentials' },
+    secondary: { label: 'New in', to: '/collections/new-arrivals' },
+    image: '/images/hero-campaign-essentials.jpg',
+    alt: 'Two models in a cream hoodie set and a black sweatshirt with trousers',
   },
   {
-    id: 'essentials-edit',
-    badge: 'EVERYDAY LUXURY',
-    title: 'THE ESSENTIALS EDIT.',
-    subtitle: 'Heavyweight French terry hoodies, structured boxy crewnecks, and relaxed sweatpants crafted for timeless everyday movement.',
-    primaryCtaText: 'Shop Essentials',
-    primaryCtaLink: '/collections/essentials',
-    secondaryCtaText: 'New Arrivals',
-    secondaryCtaLink: '/shop/sale',
-    imageUrl: '/images/hero-campaign-essentials.jpg',
+    id: 'formal',
+    kicker: 'Workwear',
+    title: 'Sharp for the week ahead.',
+    body: 'Formal shirts, trousers and shoes, in colours that go with everything else you own.',
+    primary: { label: 'Shop formal', to: '/search?q=formal' },
+    secondary: { label: 'All collections', to: '/collections' },
+    image: '/images/hero-campaign-tailoring.jpg',
+    alt: 'Models wearing dark tailored coats and trousers',
   },
   {
-    id: 'technical-movement',
-    badge: 'DROP 03 // 2026',
-    title: 'TECHNICAL MOVEMENT.',
-    subtitle: 'Waterproof technical parkas, sculpted high-collars, and weather-resistant silhouettes engineered for relentless urban exploration.',
-    primaryCtaText: 'Discover Drop 03',
-    primaryCtaLink: '/collections/streetwear',
-    secondaryCtaText: 'Shop Sale',
-    secondaryCtaLink: '/shop/sale',
-    imageUrl: '/images/hero-campaign-outerwear.jpg',
+    id: 'monochrome',
+    kicker: 'Monochrome',
+    title: 'Black, white and everything between.',
+    body: 'Our most-worn colours, across clothing, shoes and accessories.',
+    primary: { label: 'Shop black', to: '/search?q=black' },
+    secondary: { label: 'Shop white', to: '/search?q=white' },
+    image: '/images/hero-campaign-outerwear.jpg',
+    alt: 'Models in black and white layered outfits',
   },
 ];
 
-const AUTOPLAY_INTERVAL = 5000; // 5 seconds per slide automatic transition
+const INTERVAL = 7000;
 
 export const HeroCarousel: React.FC = () => {
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
+  const [hovering, setHovering] = useState(false);
 
-  // Automated hands-free slide transition
+  const go = useCallback((next: number) => setIndex((next + SLIDES.length) % SLIDES.length), []);
+
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentIndex((prev) => (prev + 1) % HERO_SLIDES.length);
-    }, AUTOPLAY_INTERVAL);
+    if (paused || hovering) return;
+    const t = window.setTimeout(() => go(index + 1), INTERVAL);
+    return () => window.clearTimeout(t);
+  }, [index, paused, hovering, go]);
 
-    return () => clearInterval(timer);
-  }, []);
+  const slide = SLIDES[index];
 
   return (
     <section
-      className="relative w-full h-[calc(100vh-72px)] min-h-[620px] bg-[#f8f8f8] flex items-center justify-center overflow-hidden border-b border-[#e5e5e5] select-none"
-      aria-label="Editorial Campaign Carousel"
+      aria-roledescription="carousel"
+      aria-label="Featured"
+      className="relative"
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onFocusCapture={() => setHovering(true)}
+      onBlurCapture={() => setHovering(false)}
     >
-      {/* Background Slides with cinematic crossfade */}
-      {HERO_SLIDES.map((slide, index) => {
-        const isActive = index === currentIndex;
-        return (
-          <div
-            key={slide.id}
-            className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${
-              isActive ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
-            }`}
-            aria-hidden={!isActive}
-          >
-            <img
-              src={slide.imageUrl}
-              alt={slide.title}
-              className={`w-full h-full object-cover object-center filter contrast-105 transition-transform duration-7000 ease-out ${
-                isActive ? 'scale-100' : 'scale-105'
-              }`}
-            />
-            {/* Elegant multi-stop gradient for crisp text legibility while keeping models crystal clear */}
-            <div className="absolute inset-0 bg-gradient-to-t from-white via-white/30 to-black/5"></div>
+      <div className="relative h-[62vh] min-h-[380px] overflow-hidden bg-paper md:h-[min(84vh,820px)] md:min-h-[560px]">
+        {SLIDES.map((s, i) => (
+          <img
+            key={s.id}
+            src={s.image}
+            alt={i === index ? s.alt : ''}
+            aria-hidden={i !== index}
+            fetchPriority={i === 0 ? 'high' : 'low'}
+            loading={i === 0 ? 'eager' : 'lazy'}
+            className={cn(
+              'absolute inset-0 h-full w-full object-cover object-center transition-[opacity,transform] duration-[1200ms] ease-out-soft',
+              i === index ? 'scale-100 opacity-100' : 'scale-[1.02] opacity-0'
+            )}
+          />
+        ))}
+        {/* Soft wash on the left so dark type stays legible over the light studio walls. */}
+        <div
+          className="pointer-events-none absolute inset-y-0 left-0 hidden w-3/5 bg-gradient-to-r from-white/70 via-white/25 to-transparent md:block"
+          aria-hidden="true"
+        />
+
+        <div className="absolute inset-0 hidden md:block">
+          <div className="mx-auto flex h-full max-w-[1440px] items-end px-6 pb-20 lg:px-8 lg:pb-24">
+            <HeroCopy slide={slide} key={slide.id} />
           </div>
-        );
-      })}
-
-      {/* Foreground Editorial Content */}
-      <div className="relative z-20 max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-12 text-center flex flex-col items-center">
-        {HERO_SLIDES.map((slide, index) => {
-          const isActive = index === currentIndex;
-          if (!isActive) return null;
-
-          return (
-            <div
-              key={slide.id}
-              className="flex flex-col items-center animate-in fade-in zoom-in-95 duration-700"
-            >
-              {/* Badge */}
-              <span className="text-xs uppercase tracking-[0.25em] font-bold text-black mb-4 bg-white/90 px-4 py-1.5 rounded-full border border-black/10 backdrop-blur-md shadow-xs">
-                {slide.badge}
-              </span>
-
-              {/* Headline */}
-              <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold text-black tracking-tight max-w-[880px] leading-[1.08] mb-6 uppercase">
-                {slide.title}
-              </h1>
-
-              {/* Subtitle */}
-              <p className="text-base sm:text-lg text-[#333333] max-w-xl font-normal mb-8 leading-relaxed">
-                {slide.subtitle}
-              </p>
-
-              {/* CTA Buttons */}
-              <div className="flex flex-wrap items-center justify-center gap-4">
-                <Link to={slide.primaryCtaLink}>
-                  <Button variant="primary" size="lg" className="min-w-[170px] shadow-sm hover:shadow-md transition-shadow">
-                    {slide.primaryCtaText}
-                  </Button>
-                </Link>
-                <Link to={slide.secondaryCtaLink}>
-                  <Button variant="secondary" size="lg" className="min-w-[170px] bg-white/90 backdrop-blur-sm border-black/20 hover:bg-white hover:border-black transition-all">
-                    {slide.secondaryCtaText}
-                  </Button>
-                </Link>
-              </div>
-            </div>
-          );
-        })}
+        </div>
       </div>
 
-      {/* Subtle Minimalist Scroll Indicator */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 opacity-60 hover:opacity-100 transition-opacity pointer-events-none">
-        <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#5e5e5e]">
-          Scroll
-        </span>
-        <div className="w-4 h-7 border border-black/30 rounded-full flex items-start justify-center p-1">
-          <div className="w-1 h-2 bg-black rounded-full animate-bounce"></div>
+      {/* Mobile: copy sits under the photo so the image is not covered. */}
+      <div className="px-4 pb-2 pt-6 md:hidden">
+        <HeroCopy slide={slide} key={slide.id} />
+      </div>
+
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-4 sm:px-6 md:absolute md:inset-x-0 md:bottom-0 md:py-6 lg:px-8">
+        <div className="flex flex-1 items-center gap-2" role="tablist" aria-label="Choose slide">
+          {SLIDES.map((s, i) => (
+            <button
+              key={s.id}
+              role="tab"
+              aria-selected={i === index}
+              aria-label={`Slide ${i + 1}: ${s.title}`}
+              onClick={() => go(i)}
+              className="group flex h-11 flex-1 items-center md:max-w-24"
+            >
+              <span className="relative block h-px w-full overflow-hidden bg-ink/20">
+                <span
+                  className={cn(
+                    'absolute inset-y-0 left-0 bg-ink',
+                    i < index && 'w-full',
+                    i > index && 'w-0',
+                    i === index && (paused || hovering ? 'w-full' : 'w-0 animate-[hero-progress_linear_forwards]')
+                  )}
+                  style={i === index && !(paused || hovering) ? { animationDuration: `${INTERVAL}ms` } : undefined}
+                />
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1">
+          <span className="mr-2 text-xs tabular-nums text-body" aria-live="polite">
+            {String(index + 1).padStart(2, '0')} / {String(SLIDES.length).padStart(2, '0')}
+          </span>
+          <button
+            onClick={() => go(index - 1)}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-white/70"
+            aria-label="Previous slide"
+          >
+            <ChevronLeft className="h-5 w-5" strokeWidth={1.5} />
+          </button>
+          <button
+            onClick={() => go(index + 1)}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-white/70"
+            aria-label="Next slide"
+          >
+            <ChevronRight className="h-5 w-5" strokeWidth={1.5} />
+          </button>
+          <button
+            onClick={() => setPaused((p) => !p)}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-ink hover:bg-white/70"
+            aria-label={paused ? 'Play slideshow' : 'Pause slideshow'}
+          >
+            {paused ? <Play className="h-4 w-4" strokeWidth={1.5} /> : <Pause className="h-4 w-4" strokeWidth={1.5} />}
+          </button>
         </div>
       </div>
     </section>
   );
 };
+
+const HeroCopy: React.FC<{ slide: HeroSlide }> = ({ slide }) => (
+  <div className="max-w-xl motion-safe:animate-[hero-in_700ms_cubic-bezier(0.22,1,0.36,1)_both]">
+    <p className="text-sm text-body">{slide.kicker}</p>
+    <h1 className="mt-2 font-display text-[44px] leading-[1] text-ink sm:text-6xl lg:text-[84px]">{slide.title}</h1>
+    <p className="mt-4 max-w-md text-[15px] leading-relaxed text-body md:text-base">{slide.body}</p>
+    <div className="mt-7 flex flex-wrap gap-3">
+      <Link
+        to={slide.primary.to}
+        className="inline-flex min-h-12 items-center rounded-full bg-ink px-7 text-sm font-medium text-white transition-colors hover:bg-[#2a2a2a]"
+      >
+        {slide.primary.label}
+      </Link>
+      <Link
+        to={slide.secondary.to}
+        className="inline-flex min-h-12 items-center rounded-full border border-ink/25 bg-white/60 px-7 text-sm font-medium text-ink backdrop-blur transition-colors hover:border-ink hover:bg-white"
+      >
+        {slide.secondary.label}
+      </Link>
+    </div>
+  </div>
+);

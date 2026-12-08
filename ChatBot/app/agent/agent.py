@@ -160,10 +160,15 @@ class CommerceAgent:
                     effective_entities["size_category"] = "TOP"
                     memory.update_context(conversation_id, "size_category", "TOP")
 
-        # Fresh Size Guide flow reset
+        # Fresh Size Guide flow reset & multi-step context synchronization
         if intent == IntentType.SIZE_GUIDE:
             msg_lower = request.message.lower()
-            if any(p in msg_lower for p in ["size guide", "what size should i", "help me choose a size", "what size am i", "show size chart"]):
+            # Do not reuse stale measurements from an earlier turn unless the user gave measurements now
+            if "measurements" not in intent_res.entities:
+                effective_entities.pop("measurements", None)
+                memory.update_context(conversation_id, "measurements", None)
+
+            if any(p in msg_lower for p in ["size guide", "what size should i", "help me choose a size", "what size am i"]):
                 if not any(g in msg_lower for g in ["men", "women", "boy", "girl"]):
                     effective_entities.pop("size_gender", None)
                     effective_entities.pop("size_audience", None)
@@ -171,6 +176,21 @@ class CommerceAgent:
                     memory.update_context(conversation_id, "size_gender", None)
                     memory.update_context(conversation_id, "size_audience", None)
                     memory.update_context(conversation_id, "size_category", None)
+            elif "show size chart" in msg_lower:
+                if not (
+                    effective_entities.get("size_gender")
+                    and effective_entities.get("size_audience")
+                    and effective_entities.get("size_category")
+                ) and not any(g in msg_lower for g in ["men", "women", "boy", "girl"]):
+                    effective_entities.pop("size_gender", None)
+                    effective_entities.pop("size_audience", None)
+                    effective_entities.pop("size_category", None)
+                    memory.update_context(conversation_id, "size_gender", None)
+                    memory.update_context(conversation_id, "size_audience", None)
+                    memory.update_context(conversation_id, "size_category", None)
+            elif "change category" in msg_lower or "size_change_cat" in msg_lower:
+                effective_entities.pop("size_category", None)
+                memory.update_context(conversation_id, "size_category", None)
             elif "switch" in msg_lower and ("women" in msg_lower or "girl" in msg_lower):
                 effective_entities["size_gender"] = "WOMEN"
                 effective_entities.pop("size_category", None)
@@ -181,6 +201,22 @@ class CommerceAgent:
                 effective_entities.pop("size_category", None)
                 memory.update_context(conversation_id, "size_gender", "MEN")
                 memory.update_context(conversation_id, "size_category", None)
+
+            # Reconcile gender + audience across turns (e.g. "Men / Boys" followed by "Kids" -> "BOYS")
+            if effective_entities.get("size_audience") == "KIDS":
+                if effective_entities.get("size_gender") == "MEN":
+                    effective_entities["size_gender"] = "BOYS"
+                    memory.update_context(conversation_id, "size_gender", "BOYS")
+                elif effective_entities.get("size_gender") == "WOMEN":
+                    effective_entities["size_gender"] = "GIRLS"
+                    memory.update_context(conversation_id, "size_gender", "GIRLS")
+            elif effective_entities.get("size_audience") == "ADULT":
+                if effective_entities.get("size_gender") == "BOYS":
+                    effective_entities["size_gender"] = "MEN"
+                    memory.update_context(conversation_id, "size_gender", "MEN")
+                elif effective_entities.get("size_gender") == "GIRLS":
+                    effective_entities["size_gender"] = "WOMEN"
+                    memory.update_context(conversation_id, "size_gender", "WOMEN")
 
         # 5. Planning
         plan = planner.plan(
@@ -424,13 +460,13 @@ class CommerceAgent:
                     "subtitle": f"{chart_data.get('gender', 'MEN')} • {chart_data.get('audience', 'ADULT')} • {chart_data.get('category', 'SHIRT')}",
                     "data": chart_data
                 })
-                actions.append({"label": "📏 Find My Size", "action": "FIND_MY_SIZE", "style": "primary"})
+                actions.append({"label": "Find My Size", "action": "FIND_MY_SIZE", "style": "primary"})
                 g = str(chart_data.get("gender") or "MEN").upper()
-                if "MEN" in g or "BOY" in g:
-                    actions.append({"label": "👩 Switch to Women / Girls", "action": "SWITCH_TO_WOMEN", "style": "secondary"})
+                if "WOMEN" in g or "GIRL" in g:
+                    actions.append({"label": "Switch to Men / Boys", "action": "SWITCH_TO_MEN", "style": "secondary"})
                 else:
-                    actions.append({"label": "👨 Switch to Men / Boys", "action": "SWITCH_TO_MEN", "style": "secondary"})
-                actions.append({"label": "🔄 Change Category", "action": "SIZE_CHANGE_CAT", "style": "secondary"})
+                    actions.append({"label": "Switch to Women / Girls", "action": "SWITCH_TO_WOMEN", "style": "secondary"})
+                actions.append({"label": "Change Category", "action": "SIZE_CHANGE_CAT", "style": "secondary"})
 
             # Map size recommendation results
             elif tr.tool_name == "get_size_recommendation" and tr.success and isinstance(tr.data, dict):
@@ -494,7 +530,7 @@ class CommerceAgent:
                     })
 
                 actions.append({"label": f"Select {rec_size}", "action": f"SELECT_SIZE_{rec_size}", "style": "primary"})
-                actions.append({"label": "📊 View Full Size Chart", "action": "VIEW_SIZE_CHART", "style": "secondary"})
+                actions.append({"label": "View Full Size Chart", "action": "VIEW_SIZE_CHART", "style": "secondary"})
 
         # Fallback response if no specific tool result set message
         if not final_message:
@@ -519,7 +555,7 @@ class CommerceAgent:
                     )
                     actions.extend([
                         {"label": f"Check Size {sz}", "action": "FIND_MY_SIZE", "style": "primary"},
-                        {"label": "📊 Size Guide", "action": "VIEW_SIZE_CHART", "style": "secondary"}
+                        {"label": "Size Guide", "action": "VIEW_SIZE_CHART", "style": "secondary"}
                     ])
                 elif not effective_entities.get("size_gender"):
                     final_message = (
@@ -527,8 +563,8 @@ class CommerceAgent:
                         "Who are you shopping for?"
                     )
                     actions.extend([
-                        {"label": "👨 Men / Boys", "action": "SIZE_GENDER_MEN", "style": "primary"},
-                        {"label": "👩 Women / Girls", "action": "SIZE_GENDER_WOMEN", "style": "primary"}
+                        {"label": "Men / Boys", "action": "SIZE_GENDER_MEN", "style": "primary"},
+                        {"label": "Women / Girls", "action": "SIZE_GENDER_WOMEN", "style": "primary"}
                     ])
                 elif not effective_entities.get("size_audience"):
                     final_message = "Is this for an adult or a child?"
@@ -562,9 +598,9 @@ class CommerceAgent:
                     "What can I help you find or track today?"
                 )
                 actions.extend([
-                    {"label": "🔍 Search Shirts", "action": "SEARCH_SHIRTS", "style": "secondary"},
-                    {"label": "📦 Track Order", "action": "TRACK_ORDER", "style": "secondary"},
-                    {"label": "↩️ Return Policy", "action": "RETURN_POLICY", "style": "secondary"}
+                    {"label": "Search Shirts", "action": "SEARCH_SHIRTS", "style": "secondary"},
+                    {"label": "Track Order", "action": "TRACK_ORDER", "style": "secondary"},
+                    {"label": "Return Policy", "action": "RETURN_POLICY", "style": "secondary"}
                 ])
 
             elif intent == IntentType.GRATITUDE:

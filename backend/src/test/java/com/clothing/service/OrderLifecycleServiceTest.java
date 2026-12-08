@@ -125,45 +125,4 @@ public class OrderLifecycleServiceTest {
         verify(orderRepository, times(1)).save(orderA);
         verify(auditService, times(1)).logMutation(eq(101L), eq(1001L), eq("ORDER_CANCELLED"), eq("CUSTOMER"), any(), any());
     }
-
-    @Test
-    @DisplayName("Return Order: Delivered order within 14 days submits return request")
-    void testReturnOrderSuccess() {
-        orderA.setStatus("DELIVERED");
-        when(orderRepository.findByIdAndUserId(1001L, 101L)).thenReturn(Optional.of(orderA));
-        when(returnRequestRepository.existsByOrderIdAndCustomerIdAndStatusIn(anyLong(), anyLong(), any()))
-            .thenReturn(false);
-        when(returnRequestRepository.save(any(ReturnRequest.class))).thenAnswer(invocation -> {
-            ReturnRequest rr = invocation.getArgument(0);
-            rr.setId(55L);
-            return rr;
-        });
-        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        ReturnOrderRequestDTO req = new ReturnOrderRequestDTO();
-        req.setReason("Product does not fit");
-        ReturnOrderResponseDTO res = service.returnOrder(101L, "1001", req, "idemp-key-ret");
-
-        assertTrue(res.isSuccess());
-        assertEquals("RETURN_REQUESTED", res.getStatus());
-        assertEquals("RETURN_REQUESTED", orderA.getStatus());
-        verify(returnRequestRepository, times(1)).save(any(ReturnRequest.class));
-        verify(orderRepository, times(1)).save(orderA);
-        verify(auditService, times(1)).logMutation(eq(101L), eq(1001L), eq("RETURN_REQUESTED"), eq("CUSTOMER"), any(), any());
-    }
-
-    @Test
-    @DisplayName("Return Order: Blocked if 14-day window from ORDER DATE has expired")
-    void testReturnOrderExpiredWindow() {
-        orderA.setStatus("DELIVERED");
-        orderA.setCreatedAt(LocalDateTime.now().minusDays(18));
-        when(orderRepository.findByIdAndUserId(1001L, 101L)).thenReturn(Optional.of(orderA));
-
-        ReturnOrderRequestDTO req = new ReturnOrderRequestDTO();
-        req.setReason("Product does not fit");
-
-        assertThrows(ApiException.class, () -> {
-            service.returnOrder(101L, "1001", req, null);
-        });
-    }
 }

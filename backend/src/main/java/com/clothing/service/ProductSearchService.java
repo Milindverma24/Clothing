@@ -1,5 +1,7 @@
 package com.clothing.service;
 
+import com.clothing.dto.DiscoveryDTO;
+import com.clothing.dto.InstantSearchDTO;
 import com.clothing.dto.ProductSearchDTO;
 import com.clothing.dto.SearchResponseDTO;
 import com.clothing.entity.Product;
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 public class ProductSearchService {
@@ -82,18 +85,132 @@ public class ProductSearchService {
             int page,
             int size,
             String sort) {
+        return search(rawQuery, gender, masterCategory, subCategory, articleType, baseColour, usage,
+                minPrice, maxPrice, page, size, sort, false);
+    }
+
+    /**
+     * @param exact when true, search the text as typed (the shopper chose "search instead for");
+     *              otherwise a misspelled query is corrected and the correction is reported back.
+     */
+    public SearchResponseDTO search(
+            String rawQuery,
+            String gender,
+            String masterCategory,
+            String subCategory,
+            String articleType,
+            String baseColour,
+            String usage,
+            BigDecimal minPrice,
+            BigDecimal maxPrice,
+            int page,
+            int size,
+            String sort,
+            boolean exact) {
 
         long startTime = System.currentTimeMillis();
+        Ranking ranking = rank(rawQuery, gender, masterCategory, subCategory, articleType, baseColour, usage,
+                minPrice, maxPrice, sort, exact);
+        List<ScoredProduct> scored = ranking.scored();
+
+        // Pagination
+        int totalElements = scored.size();
+        int totalPages = (int) Math.ceil((double) totalElements / size);
+        int fromIndex = Math.min(page * size, totalElements);
+        int toIndex = Math.min(fromIndex + size, totalElements);
+
+        List<ProductSearchDTO> pageContent = scored.subList(fromIndex, toIndex).stream()
+                .map(sp -> mapToDTO(sp.product))
+                .collect(Collectors.toList());
+
+        SearchResponseDTO response = new SearchResponseDTO(
+                pageContent,
+                page,
+                size,
+                totalElements,
+                totalPages,
+                page >= totalPages - 1
+        );
+        response.setFallback(ranking.fallback());
+        response.setCorrectedQuery(ranking.correctedQuery());
+
+        long latency = System.currentTimeMillis() - startTime;
+        log.info("Intelligent search for '{}' returned {} results in {}ms (page {}/{})",
+                rawQuery, totalElements, latency, page + 1, Math.max(1, totalPages));
+
+        return response;
+    }
+
+    /**
+     * What the header search shows as the shopper types: suggestions, the product types that
+     * match, the best few products and the total, with any spelling correction applied.
+     */
+    public InstantSearchDTO instantSearch(String rawQuery, int limit) {
+        String normalized = normalizeQuery(rawQuery);
+        if (normalized.length() < 2) {
+            return new InstantSearchDTO(rawQuery, null, false, 0, List.of(), List.of(), List.of());
+        }
+        Ranking ranking = rank(rawQuery, null, null, null, null, null, null, null, null, "recommended", false);
+
+        List<DiscoveryDTO.Facet> types = List.of();
+        if (!ranking.fallback()) {
+            // Only the strong matches: a colour word alone should not pull in watches for "black shirt".
+            double cutoff = ranking.scored().isEmpty() ? 0 : ranking.scored().get(0).score * 0.6;
+            Map<String, Long> counts = new LinkedHashMap<>();
+            ranking.scored().stream().filter(sp -> sp.score >= cutoff).limit(200).forEach(sp -> {
+                if (sp.product.getArticleType() != null) counts.merge(sp.product.getArticleType(), 1L, Long::sum);
+            });
+            types = counts.entrySet().stream()
+                    .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
+                    .limit(4)
+                    .map(e -> new DiscoveryDTO.Facet(e.getKey(), ProductDiscoveryService.prettyType(e.getKey()), e.getValue()))
+                    .toList();
+        }
+        List<ProductSearchDTO> products = ranking.scored().stream()
+                .limit(Math.max(1, Math.min(limit, 12)))
+                .map(sp -> mapToDTO(sp.product))
+                .toList();
+        String forSuggestions = ranking.correctedQuery() != null ? ranking.correctedQuery() : rawQuery;
+        return new InstantSearchDTO(
+                rawQuery,
+                ranking.correctedQuery(),
+                ranking.fallback(),
+                ranking.fallback() ? 0 : ranking.scored().size(),
+                getSuggestions(forSuggestions),
+                types,
+                products);
+    }
+
+    private record Ranking(List<ScoredProduct> scored, boolean fallback, String correctedQuery) {}
+
+    private Ranking rank(
+            String rawQuery,
+            String gender,
+            String masterCategory,
+            String subCategory,
+            String articleType,
+            String baseColour,
+            String usage,
+            BigDecimal minPrice,
+            BigDecimal maxPrice,
+            String sort,
+            boolean exact) {
+
         String normalizedQuery = normalizeQuery(rawQuery);
-        List<String> queryTokens = tokenizeAndExpand(normalizedQuery);
 
         // Fetch candidates from PostgreSQL database
         List<Product> allActive = productRepository.findAll().stream()
                 .filter(p -> "ACTIVE".equalsIgnoreCase(p.getStatus()))
                 .collect(Collectors.toList());
 
+        // Misspelled words are replaced by the closest catalog word ("jeens" -> "jeans").
+        String correctedQuery = exact ? null : correctQuery(normalizedQuery, vocabulary(allActive), false);
+        String effectiveQuery = correctedQuery != null ? correctedQuery : normalizedQuery;
+        List<String> queryTokens = tokenizeAndExpand(effectiveQuery);
+
         // Score each product
         List<ScoredProduct> scored = new ArrayList<>();
+        List<Product> filtered = new ArrayList<>();
         for (Product p : allActive) {
             // Apply hard filters first if supplied
             if (gender != null && !gender.isBlank() && !gender.equalsIgnoreCase("ALL")) {
@@ -132,25 +249,35 @@ public class ProductSearchService {
             if (maxPrice != null && p.getBasePrice().compareTo(maxPrice) > 0) {
                 continue;
             }
+            filtered.add(p);
 
             // Calculate relevance score
-            double score = calculateRelevanceScore(p, normalizedQuery, queryTokens);
-            if (normalizedQuery.isEmpty() || score > 0.0) {
+            double score = calculateRelevanceScore(p, effectiveQuery, queryTokens);
+            if (effectiveQuery.isEmpty() || score > 0.0) {
                 scored.add(new ScoredProduct(p, score));
             }
         }
 
         boolean isFallback = false;
-        String correctedQuery = null;
 
-        // If no results matched the query, execute intelligent fallback
+        // Nothing matched: offer the closest pieces (by spelling of type and name), then popular ones.
         if (scored.isEmpty() && !normalizedQuery.isEmpty()) {
             log.info("No exact/fuzzy matches found for '{}'. Initiating fallback recommendations.", normalizedQuery);
             isFallback = true;
-            // Broader fallback search (e.g., using primary category or gender if detected)
-            for (Product p : allActive) {
-                double fallbackScore = 1.0;
-                // Prefer same gender or top bestselling items
+            correctedQuery = null;
+            String[] rawTokens = normalizedQuery.split("\\s+");
+            for (Product p : filtered) {
+                double closeness = 0.0;
+                String type = p.getArticleType() != null ? p.getArticleType().toLowerCase() : "";
+                String name = p.getName() != null ? p.getName().toLowerCase() : "";
+                for (String token : rawTokens) {
+                    if (token.length() < 3) continue;
+                    closeness = Math.max(closeness, stringSimilarity(token, type));
+                    for (String word : name.split("\\s+")) {
+                        closeness = Math.max(closeness, stringSimilarity(token, word));
+                    }
+                }
+                double fallbackScore = 1.0 + (closeness >= 0.5 ? closeness * 10.0 : 0.0);
                 if ("BESTSELLER".equalsIgnoreCase(p.getBadge()) || "NEW".equalsIgnoreCase(p.getBadge())) {
                     fallbackScore += 2.0;
                 }
@@ -173,36 +300,13 @@ public class ProductSearchService {
             scored.sort((a, b) -> Double.compare(b.score, a.score));
         }
 
-        // Pagination
-        int totalElements = scored.size();
-        int totalPages = (int) Math.ceil((double) totalElements / size);
-        int fromIndex = Math.min(page * size, totalElements);
-        int toIndex = Math.min(fromIndex + size, totalElements);
-
-        List<ProductSearchDTO> pageContent = scored.subList(fromIndex, toIndex).stream()
-                .map(sp -> mapToDTO(sp.product))
-                .collect(Collectors.toList());
-
-        SearchResponseDTO response = new SearchResponseDTO(
-                pageContent,
-                page,
-                size,
-                totalElements,
-                totalPages,
-                page >= totalPages - 1
-        );
-        response.setFallback(isFallback);
-        response.setCorrectedQuery(correctedQuery);
-
-        long latency = System.currentTimeMillis() - startTime;
-        log.info("Intelligent search for '{}' returned {} results in {}ms (page {}/{})",
-                rawQuery, totalElements, latency, page + 1, Math.max(1, totalPages));
-
-        return response;
+        return new Ranking(scored, isFallback, correctedQuery);
     }
 
     /**
-     * Autocomplete suggestions generated dynamically from real products and categories.
+     * Autocomplete suggestions built from the live catalog: product types and the colour, gender
+     * and occasion phrases that have stock behind them, most common first. Misspelled input is
+     * corrected first, so "blak shrit" still suggests "Black Shirts".
      */
     public List<String> getSuggestions(String query) {
         if (query == null || query.trim().length() < 2) {
@@ -210,42 +314,222 @@ public class ProductSearchService {
         }
 
         String normalized = normalizeQuery(query);
-        Set<String> suggestions = new LinkedHashSet<>();
+        List<Product> products = productRepository.findAll().stream()
+                .filter(p -> "ACTIVE".equalsIgnoreCase(p.getStatus()))
+                .toList();
 
-        List<Product> products = productRepository.findAll();
-
-        // 1. Check article types and categories matching prefix
-        for (Product p : products) {
-            if (p.getArticleType() != null && p.getArticleType().toLowerCase().startsWith(normalized)) {
-                suggestions.add(p.getArticleType());
+        Set<String> suggestions = new LinkedHashSet<>(phraseSuggestions(normalized, products));
+        if (suggestions.size() < 3) {
+            String corrected = correctQuery(normalized, vocabulary(products), true);
+            if (corrected != null) {
+                suggestions.addAll(phraseSuggestions(corrected, products));
             }
-            if (p.getBaseColour() != null && p.getArticleType() != null) {
-                String phrase = p.getBaseColour() + " " + p.getArticleType();
-                if (phrase.toLowerCase().startsWith(normalized)) {
-                    suggestions.add(phrase);
+        }
+
+        // Shopper words the catalog doesn't use ("sneakers", "trousers", "deo"), including
+        // half-typed ones: offer the catalog's own product types for the expanded term.
+        if (suggestions.size() < 4 && !normalized.contains(" ")) {
+            String expanded = SYNONYMS.getOrDefault(normalized, completePartialTerm(normalized));
+            if (expanded != null && !expanded.equals(normalized)) {
+                Map<String, Integer> typeCounts = new LinkedHashMap<>();
+                for (Product p : products) {
+                    if (p.getArticleType() == null) continue;
+                    boolean match = Stream.of(p.getMasterCategory(), p.getSubCategory(), p.getArticleType())
+                            .filter(Objects::nonNull)
+                            .map(v -> v.toLowerCase().replace("-", ""))
+                            .anyMatch(v -> v.contains(expanded));
+                    if (match) typeCounts.merge(p.getArticleType(), 1, Integer::sum);
                 }
+                typeCounts.entrySet().stream()
+                        .sorted((a, b) -> b.getValue() - a.getValue())
+                        .limit(4)
+                        .forEach(e -> suggestions.add(ProductDiscoveryService.prettyType(e.getKey())));
             }
         }
 
-        // 2. Check product titles matching prefix or containing tokens
-        for (Product p : products) {
-            if (p.getName().toLowerCase().startsWith(normalized)) {
-                suggestions.add(p.getName());
-            }
-            if (suggestions.size() >= 8) break;
-        }
-
-        // 3. Fallback: Check containing in title
-        if (suggestions.size() < 6) {
+        // Product names that start with the text (brands, collections), when phrases are few.
+        if (suggestions.size() < 4) {
             for (Product p : products) {
-                if (p.getName().toLowerCase().contains(normalized)) {
+                if (p.getName() != null && p.getName().toLowerCase().startsWith(normalized)) {
                     suggestions.add(p.getName());
                 }
-                if (suggestions.size() >= 8) break;
+                if (suggestions.size() >= 6) break;
             }
         }
 
-        return new ArrayList<>(suggestions);
+        return suggestions.stream().limit(8).toList();
+    }
+
+    /**
+     * Catalog phrases whose words cover every query word: whole words, abbreviations through the
+     * synonym list, and the last word as a prefix since the shopper may still be typing.
+     */
+    private List<String> phraseSuggestions(String normalized, List<Product> products) {
+        String[] words = normalized.split("\\s+");
+        if (words.length == 0 || normalized.isBlank()) return List.of();
+
+        Map<String, Integer> phrases = new HashMap<>();
+        for (Product p : products) {
+            String type = p.getArticleType();
+            if (type == null || type.isBlank()) continue;
+            String pretty = ProductDiscoveryService.prettyType(type);
+            phrases.merge(pretty, 1, Integer::sum);
+            if (p.getBaseColour() != null && !p.getBaseColour().isBlank()) {
+                phrases.merge(p.getBaseColour() + " " + pretty, 1, Integer::sum);
+            }
+            if (p.getGender() != null && !p.getGender().isBlank() && !"Unisex".equalsIgnoreCase(p.getGender())) {
+                phrases.merge(p.getGender() + " " + pretty, 1, Integer::sum);
+            }
+            String occasion = p.getUsageCategory();
+            if (occasion != null && !occasion.isBlank() && !pretty.toLowerCase().contains(occasion.toLowerCase())) {
+                phrases.merge(occasion + " " + pretty, 1, Integer::sum);
+            }
+        }
+
+        record Match(String phrase, boolean startsWith, int extraWords, int count) {}
+        List<Match> matches = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : phrases.entrySet()) {
+            List<String> phraseWords = new ArrayList<>();
+            for (String w : e.getKey().toLowerCase().split("\\s+")) phraseWords.add(w.replace("-", ""));
+            boolean all = true;
+            for (int i = 0; i < words.length && all; i++) {
+                String word = words[i].replace("-", "");
+                String alias = SYNONYMS.get(word);
+                boolean last = i == words.length - 1;
+                int hit = -1;
+                for (int j = 0; j < phraseWords.size() && hit < 0; j++) {
+                    String pw = phraseWords.get(j);
+                    if (pw.equals(word) || (last && pw.startsWith(word))
+                            || (alias != null && pw.startsWith(alias))
+                            || (word.length() > 3 && word.endsWith("s") && pw.startsWith(word.substring(0, word.length() - 1)))) {
+                        hit = j;
+                    }
+                }
+                if (hit < 0) {
+                    all = false;
+                } else {
+                    phraseWords.remove(hit);
+                }
+            }
+            if (all) {
+                matches.add(new Match(e.getKey(), e.getKey().toLowerCase().replace("-", "")
+                        .startsWith(normalized.replace("-", "")), phraseWords.size(), e.getValue()));
+            }
+        }
+        matches.sort(Comparator.comparing((Match m) -> !m.startsWith())
+                .thenComparingInt(Match::extraWords)
+                .thenComparing(Comparator.comparingInt(Match::count).reversed()));
+        return matches.stream().limit(6).map(Match::phrase).toList();
+    }
+
+    // ---- Spelling correction -------------------------------------------------------------
+
+    /** Everyday words shoppers use that the catalog understands through the synonym list. */
+    private static final Set<String> SHOPPER_WORDS = Set.of(
+            "sneaker", "sneakers", "trouser", "trousers", "pant", "pants", "perfume", "deodorant",
+            "tshirt", "tshirts", "tee", "tees", "shoe", "shoes", "jeans", "watch", "watches",
+            "men", "mens", "women", "womens", "man", "woman");
+
+    private record Vocabulary(Map<String, Integer> counts, int catalogSize, long builtAt) {}
+
+    private volatile Vocabulary vocabularyCache;
+
+    /** Word frequencies across names, types, colours, categories and occasions (cached briefly). */
+    private Map<String, Integer> vocabulary(List<Product> products) {
+        Vocabulary cached = vocabularyCache;
+        if (cached != null && cached.catalogSize() == products.size()
+                && System.currentTimeMillis() - cached.builtAt() < 5 * 60_000L) {
+            return cached.counts();
+        }
+        Map<String, Integer> counts = new HashMap<>();
+        for (Product p : products) {
+            addWords(counts, p.getName(), 1);
+            for (String attribute : new String[] { p.getArticleType(), p.getBaseColour(), p.getSubCategory(),
+                    p.getMasterCategory(), p.getUsageCategory(), p.getGender(), p.getSeason() }) {
+                addWords(counts, attribute, 3);
+            }
+        }
+        for (String w : SHOPPER_WORDS) counts.merge(w, 50, Integer::sum);
+        vocabularyCache = new Vocabulary(counts, products.size(), System.currentTimeMillis());
+        return counts;
+    }
+
+    private static void addWords(Map<String, Integer> counts, String text, int weight) {
+        if (text == null) return;
+        for (String w : text.toLowerCase().replace("-", "").split("[^a-z]+")) {
+            if (w.length() >= 3) counts.merge(w, weight, Integer::sum);
+        }
+    }
+
+    /**
+     * Replaces words the catalog doesn't know with the closest word it does ("jeens" -> "jeans",
+     * "shrit" -> "shirt"). Returns null when nothing needed changing.
+     *
+     * @param typing treat the last word as possibly unfinished (only correct it if it can't be completed)
+     */
+    String correctQuery(String normalized, Map<String, Integer> vocabulary, boolean typing) {
+        if (normalized == null || normalized.isBlank()) return null;
+        String[] tokens = normalized.split("\\s+");
+        boolean changed = false;
+        for (int i = 0; i < tokens.length; i++) {
+            String t = tokens[i].replace("-", "");
+            if (t.length() < 3 || !t.chars().allMatch(Character::isLetter)) continue;
+            if (vocabulary.containsKey(t) || SYNONYMS.containsKey(t) || completePartialTerm(t) != null) continue;
+            if (t.endsWith("s") && vocabulary.containsKey(t.substring(0, t.length() - 1))) continue;
+            if (vocabulary.containsKey(t + "s")) continue;
+            boolean last = i == tokens.length - 1;
+            if (last && (typing || t.length() <= 4) && vocabulary.keySet().stream().anyMatch(w -> w.startsWith(t))) continue;
+
+            int allowed = t.length() <= 4 ? 1 : t.length() <= 7 ? 2 : 3;
+            String best = null;
+            int bestDistance = Integer.MAX_VALUE;
+            int bestCount = -1;
+            for (Map.Entry<String, Integer> e : vocabulary.entrySet()) {
+                String w = e.getKey();
+                if (Math.abs(w.length() - t.length()) > allowed) continue;
+                int d = editDistance(t, w, allowed);
+                if (d > allowed) continue;
+                if (d < bestDistance || (d == bestDistance && e.getValue() > bestCount)) {
+                    best = w;
+                    bestDistance = d;
+                    bestCount = e.getValue();
+                }
+            }
+            if (best != null) {
+                tokens[i] = best;
+                changed = true;
+            }
+        }
+        if (!changed) return null;
+        // When showing a correction, spell out abbreviations too ("blak shrit" -> "black shirt").
+        for (int i = 0; i < tokens.length; i++) {
+            String full = SYNONYMS.get(tokens[i]);
+            if (full != null && full.length() > tokens[i].length() && vocabulary.containsKey(full)) {
+                tokens[i] = full;
+            }
+        }
+        return String.join(" ", tokens);
+    }
+
+    /** Edit distance counting a swap of two neighbouring letters as one edit; stops early past {@code max}. */
+    static int editDistance(String a, String b, int max) {
+        int n = a.length(), m = b.length();
+        int[][] d = new int[n + 1][m + 1];
+        for (int i = 0; i <= n; i++) d[i][0] = i;
+        for (int j = 0; j <= m; j++) d[0][j] = j;
+        for (int i = 1; i <= n; i++) {
+            int rowMin = Integer.MAX_VALUE;
+            for (int j = 1; j <= m; j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                d[i][j] = Math.min(Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1), d[i - 1][j - 1] + cost);
+                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
+                    d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+                }
+                rowMin = Math.min(rowMin, d[i][j]);
+            }
+            if (rowMin > max) return max + 1;
+        }
+        return d[n][m];
     }
 
     /**
@@ -290,6 +574,10 @@ public class ProductSearchService {
             if (articleType.contains(token) || token.contains(articleType)) {
                 score += 35.0;
                 matched = true;
+                // The type itself ("shirt" -> Shirts) beats a type that merely contains it (T-shirts).
+                if (articleType.equals(token) || articleType.equals(token + "s")) {
+                    score += 15.0;
+                }
             }
             if (color.contains(token) || token.contains(color)) {
                 score += 30.0;
@@ -417,8 +705,13 @@ public class ProductSearchService {
             if (trimmed.isEmpty()) continue;
 
             // Check synonym map
+            String completed = SYNONYMS.containsKey(trimmed) ? null : completePartialTerm(trimmed);
             if (SYNONYMS.containsKey(trimmed)) {
                 result.add(SYNONYMS.get(trimmed));
+            } else if (completed != null) {
+                // A half-typed word stands for the term it starts; its fragment would only add
+                // look-alike matches ("sneak" ~ "speak").
+                result.add(completed);
             } else {
                 // Also check singular form if ends with 's' and not 'ss'
                 if (trimmed.endsWith("s") && !trimmed.endsWith("ss") && trimmed.length() > 3) {
@@ -434,6 +727,23 @@ public class ProductSearchService {
         }
 
         return result;
+    }
+
+    /**
+     * Live search sends half-typed words ("sneak", "trous", "deod"). When a token of four or more
+     * letters is the start of exactly one known term, search for that term's expansion instead.
+     */
+    static String completePartialTerm(String token) {
+        if (token.length() < 4) return null;
+        Set<String> targets = new LinkedHashSet<>();
+        for (Map.Entry<String, String> e : SYNONYMS.entrySet()) {
+            if (e.getKey().startsWith(token) && !e.getKey().equals(token)) {
+                targets.add(e.getValue());
+            }
+        }
+        if (targets.size() != 1) return null;
+        String target = targets.iterator().next();
+        return target.equals(token) ? null : target;
     }
 
     public ProductSearchDTO mapToDTO(Product p) {

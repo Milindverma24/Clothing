@@ -30,7 +30,33 @@ public class ReturnRequest {
     private String reason;
 
     @Column(nullable = false)
-    private String status; // REQUESTED, APPROVED, REJECTED, PICKUP_SCHEDULED, PICKED_UP, PROCESSING, COMPLETED, CANCELLED
+    private String status; // PENDING_APPROVAL, APPROVED, REJECTED (legacy: REQUESTED, PICKUP_SCHEDULED, PICKED_UP, PROCESSING, COMPLETED, CANCELLED)
+
+    /** Order status at the moment the return was requested; drives the approval outcome and rejection rollback. */
+    @Column(name = "previous_order_status", length = 40)
+    private String previousOrderStatus;
+
+    /** AUTO (order total at or below the threshold) or ADMIN (above it). */
+    @Column(name = "approval_mode", length = 20)
+    private String approvalMode;
+
+    /** What the decision did to the order: CANCELLED, RETURN_APPROVED or REJECTED. */
+    @Column(name = "resolution", length = 40)
+    private String resolution;
+
+    /** Channel the request came from: AI_CONCIERGE, WEB_PORTAL. */
+    @Column(name = "source", length = 40)
+    private String source;
+
+    @Column(name = "resolved_at")
+    private LocalDateTime resolvedAt;
+
+    /** Admin user id that approved or rejected; null for automatic approvals. */
+    @Column(name = "resolved_by")
+    private Long resolvedBy;
+
+    @Column(name = "admin_note", length = 1000)
+    private String adminNote;
 
     @Column(name = "requested_at")
     private LocalDateTime requestedAt = LocalDateTime.now();
@@ -99,6 +125,32 @@ public class ReturnRequest {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    /** Customer-facing reference, e.g. RR-000042. */
+    public String getReference() {
+        return id == null ? null : String.format("RR-%06d", id);
+    }
+
+    public String getPreviousOrderStatus() { return previousOrderStatus; }
+    public void setPreviousOrderStatus(String previousOrderStatus) { this.previousOrderStatus = previousOrderStatus; }
+
+    public String getApprovalMode() { return approvalMode; }
+    public void setApprovalMode(String approvalMode) { this.approvalMode = approvalMode; }
+
+    public String getResolution() { return resolution; }
+    public void setResolution(String resolution) { this.resolution = resolution; }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
+
+    public LocalDateTime getResolvedAt() { return resolvedAt; }
+    public void setResolvedAt(LocalDateTime resolvedAt) { this.resolvedAt = resolvedAt; }
+
+    public Long getResolvedBy() { return resolvedBy; }
+    public void setResolvedBy(Long resolvedBy) { this.resolvedBy = resolvedBy; }
+
+    public String getAdminNote() { return adminNote; }
+    public void setAdminNote(String adminNote) { this.adminNote = adminNote; }
 
     public LocalDateTime getRequestedAt() { return requestedAt; }
     public void setRequestedAt(LocalDateTime requestedAt) { this.requestedAt = requestedAt; }

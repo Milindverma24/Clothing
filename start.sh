@@ -29,6 +29,11 @@ RESET="\033[0m"
 
 # Environment / Tool PATH resolution
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+for mvn_bin_dir in /Applications/apache-maven-*/bin; do
+    if [ -d "$mvn_bin_dir" ]; then
+        export PATH="$mvn_bin_dir:$PATH"
+    fi
+done
 if [ -d "$HOME/.nvm/versions/node" ]; then
     LATEST_NVM_NODE="$(ls -d "$HOME/.nvm/versions/node"/v* 2>/dev/null | tail -n 1)/bin"
     if [ -d "$LATEST_NVM_NODE" ]; then
@@ -36,33 +41,52 @@ if [ -d "$HOME/.nvm/versions/node" ]; then
     fi
 fi
 
+# Load optional root .env and bridge shared AI service key from ChatBot/.env for local dev
+if [ -f "$PROJECT_ROOT/.env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    . "$PROJECT_ROOT/.env"
+    set +a
+fi
+if [ -z "${AI_SERVICE_API_KEY:-}" ] && [ -f "$PROJECT_ROOT/ChatBot/.env" ]; then
+    CHATBOT_SERVICE_KEY="$(grep -E '^AI_SERVICE_API_KEY=' "$PROJECT_ROOT/ChatBot/.env" | head -n 1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" | tr -d '\r')"
+    if [ -n "$CHATBOT_SERVICE_KEY" ]; then
+        export AI_SERVICE_API_KEY="$CHATBOT_SERVICE_KEY"
+    fi
+fi
+
 # Detect Python interpreter with uvicorn / fastapi support
 detect_python() {
+    local candidates=()
     if [ -n "$PYTHON_CMD" ] && command -v "$PYTHON_CMD" >/dev/null 2>&1; then
-        echo "$PYTHON_CMD"
-        return
+        candidates+=("$PYTHON_CMD")
     fi
-    if [ -x "/opt/anaconda3/bin/python3" ]; then
-        echo "/opt/anaconda3/bin/python3"
-        return
-    fi
-    if [ -x "$HOME/opt/anaconda3/bin/python3" ]; then
-        echo "$HOME/opt/anaconda3/bin/python3"
-        return
-    fi
-    if [ -x "$PROJECT_ROOT/ChatBot/venv/bin/python" ]; then
-        echo "$PROJECT_ROOT/ChatBot/venv/bin/python"
-        return
-    fi
+    candidates+=(
+        "$PROJECT_ROOT/ChatBot/.venv/bin/python"
+        "$PROJECT_ROOT/ChatBot/venv/bin/python"
+        "/opt/anaconda3/bin/python3"
+        "$HOME/opt/anaconda3/bin/python3"
+    )
     if command -v python3 >/dev/null 2>&1; then
-        echo "$(command -v python3)"
-        return
+        candidates+=("$(command -v python3)")
     fi
     if command -v python >/dev/null 2>&1; then
-        echo "$(command -v python)"
-        return
+        candidates+=("$(command -v python)")
     fi
-    echo ""
+
+    local first_valid=""
+    for py in "${candidates[@]}"; do
+        if [ -x "$py" ]; then
+            if [ -z "$first_valid" ]; then
+                first_valid="$py"
+            fi
+            if "$py" -c "import uvicorn" >/dev/null 2>&1; then
+                echo "$py"
+                return
+            fi
+        fi
+    done
+    echo "$first_valid"
 }
 
 PYTHON_BIN="$(detect_python)"
@@ -204,6 +228,12 @@ check_prerequisites() {
         exit 1
     fi
     chmod +x "$PROJECT_ROOT/backend/mvnw"
+    if ! "$PROJECT_ROOT/backend/mvnw" --version >/dev/null 2>&1; then
+        echo -e "${RED}Error: backend/mvnw could not locate a working Apache Maven installation.${RESET}"
+        exit 1
+    fi
+    MVN_VERSION=$("$PROJECT_ROOT/backend/mvnw" --version 2>/dev/null | head -n 1 || echo "Maven")
+    echo -e "  ✓ Maven: ${GREEN}$MVN_VERSION${RESET}"
 
     # Python check
     if [ -z "$PYTHON_BIN" ]; then
@@ -222,6 +252,40 @@ check_prerequisites() {
     echo -e "  ✓ Node: ${GREEN}$NODE_VER${RESET}"
 }
 
+# Launch a background service cleanly (detached session in daemon mode)
+launch_bg() {
+    local daemon="$1"
+    local workdir="$2"
+    local logfile="$3"
+    local pidfile="$4"
+    shift 4
+
+    if [ "$daemon" = true ] && [ -n "$PYTHON_BIN" ]; then
+        "$PYTHON_BIN" -c '
+import os, subprocess, sys
+workdir, logfile, pidfile = sys.argv[1:4]
+cmd = sys.argv[4:]
+with open(os.devnull, "rb") as devnull, open(logfile, "ab") as logf:
+    p = subprocess.Popen(
+        cmd,
+        cwd=workdir,
+        stdin=devnull,
+        stdout=logf,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+with open(pidfile, "w") as pf:
+    pf.write(str(p.pid) + "\n")
+' "$workdir" "$logfile" "$pidfile" "$@"
+    else
+        (
+            cd "$workdir"
+            nohup "$@" </dev/null >> "$logfile" 2>&1 &
+            echo $! > "$pidfile"
+        )
+    fi
+}
+
 # Start all platform components
 start_services() {
     local daemon_mode=false
@@ -235,52 +299,66 @@ start_services() {
     echo -e "\n${BOLD}${CYAN}Starting platform services...${RESET}"
 
     # 1. Start Spring Boot Backend if not already running
+    local backend_started_by_us=false
     if is_port_in_use 8080; then
         echo -e "  ${YELLOW}ℹ Spring Boot Backend is already running on port 8080.${RESET}"
     else
         echo -e "  🚀 Starting Spring Boot Backend (Port 8080)..."
-        (
-            cd "$PROJECT_ROOT/backend"
-            ./mvnw spring-boot:run >> "$LOG_DIR/backend.log" 2>&1 &
-            echo $! > "$RUN_DIR/backend.pid"
-        )
+        launch_bg "$daemon_mode" "$PROJECT_ROOT/backend" "$LOG_DIR/backend.log" "$RUN_DIR/backend.pid" \
+            "$PROJECT_ROOT/backend/mvnw" spring-boot:run
+        backend_started_by_us=true
     fi
 
     # 2. Start Python AI ChatBot Microservice if not already running
+    local chatbot_started_by_us=false
     if is_port_in_use 8001; then
         echo -e "  ${YELLOW}ℹ AI ChatBot microservice is already running on port 8001.${RESET}"
     else
         echo -e "  🤖 Starting Python AI ChatBot Agent (Port 8001)..."
-        (
-            cd "$PROJECT_ROOT/ChatBot"
-            "$PYTHON_BIN" -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload >> "$LOG_DIR/chatbot.log" 2>&1 &
-            echo $! > "$RUN_DIR/chatbot.pid"
-        )
+        launch_bg "$daemon_mode" "$PROJECT_ROOT/ChatBot" "$LOG_DIR/chatbot.log" "$RUN_DIR/chatbot.pid" \
+            "$PYTHON_BIN" -m uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+        chatbot_started_by_us=true
     fi
 
     # 3. Start React / Vite Storefront if not already running
+    local frontend_started_by_us=false
     if is_port_in_use 5173; then
         echo -e "  ${YELLOW}ℹ React Storefront is already running on port 5173.${RESET}"
     else
         echo -e "  🎨 Starting React / Vite Storefront (Port 5173)..."
-        (
-            cd "$PROJECT_ROOT/frontend"
-            npm run dev >> "$LOG_DIR/frontend.log" 2>&1 &
-            echo $! > "$RUN_DIR/frontend.pid"
-        )
+        launch_bg "$daemon_mode" "$PROJECT_ROOT/frontend" "$LOG_DIR/frontend.log" "$RUN_DIR/frontend.pid" \
+            npm run dev
+        frontend_started_by_us=true
     fi
 
     # Wait for service health readiness
     echo -e "\n${CYAN}Waiting for services to become healthy...${RESET}"
 
-    # Probe Backend (up to 30 seconds)
+    local backend_ready=false
+    local chatbot_ready=false
+    local frontend_ready=false
+    local has_crash=false
+
+    # Probe Backend (up to 45 seconds for cold compile + startup)
     echo -n "  • Checking Backend API (http://localhost:8080)... "
-    for i in {1..30}; do
+    local bpid=""
+    if [ -f "$RUN_DIR/backend.pid" ]; then
+        bpid="$(cat "$RUN_DIR/backend.pid" 2>/dev/null || true)"
+    fi
+    for i in {1..45}; do
         if curl -s -f http://localhost:8080/api/health >/dev/null 2>&1 || curl -s -f http://localhost:8080/api >/dev/null 2>&1; then
             echo -e "${GREEN}✓ Ready!${RESET}"
+            backend_ready=true
             break
         fi
-        if [ "$i" -eq 30 ]; then
+        if [ "$backend_started_by_us" = true ] && [ -n "$bpid" ] && ! is_pid_running "$bpid" && ! is_port_in_use 8080; then
+            echo -e "${RED}✗ Process exited early!${RESET}"
+            echo -e "${RED}    Last lines of logs/backend.log:${RESET}"
+            tail -n 15 "$LOG_DIR/backend.log" 2>/dev/null | sed 's/^/      /'
+            has_crash=true
+            break
+        fi
+        if [ "$i" -eq 45 ]; then
             echo -e "${YELLOW}Timed out waiting, still initializing in background.${RESET}"
             break
         fi
@@ -289,9 +367,21 @@ start_services() {
 
     # Probe ChatBot (up to 15 seconds)
     echo -n "  • Checking AI ChatBot (http://localhost:8001)... "
+    local cpid=""
+    if [ -f "$RUN_DIR/chatbot.pid" ]; then
+        cpid="$(cat "$RUN_DIR/chatbot.pid" 2>/dev/null || true)"
+    fi
     for i in {1..15}; do
         if curl -s -f http://localhost:8001/health >/dev/null 2>&1; then
             echo -e "${GREEN}✓ Ready!${RESET}"
+            chatbot_ready=true
+            break
+        fi
+        if [ "$chatbot_started_by_us" = true ] && [ -n "$cpid" ] && ! is_pid_running "$cpid" && ! is_port_in_use 8001; then
+            echo -e "${RED}✗ Process exited early!${RESET}"
+            echo -e "${RED}    Last lines of logs/chatbot.log:${RESET}"
+            tail -n 15 "$LOG_DIR/chatbot.log" 2>/dev/null | sed 's/^/      /'
+            has_crash=true
             break
         fi
         if [ "$i" -eq 15 ]; then
@@ -303,9 +393,21 @@ start_services() {
 
     # Probe Frontend (up to 15 seconds)
     echo -n "  • Checking Storefront (http://localhost:5173)... "
+    local fpid=""
+    if [ -f "$RUN_DIR/frontend.pid" ]; then
+        fpid="$(cat "$RUN_DIR/frontend.pid" 2>/dev/null || true)"
+    fi
     for i in {1..15}; do
         if curl -s -f http://localhost:5173/ >/dev/null 2>&1; then
             echo -e "${GREEN}✓ Ready!${RESET}"
+            frontend_ready=true
+            break
+        fi
+        if [ "$frontend_started_by_us" = true ] && [ -n "$fpid" ] && ! is_pid_running "$fpid" && ! is_port_in_use 5173; then
+            echo -e "${RED}✗ Process exited early!${RESET}"
+            echo -e "${RED}    Last lines of logs/frontend.log:${RESET}"
+            tail -n 15 "$LOG_DIR/frontend.log" 2>/dev/null | sed 's/^/      /'
+            has_crash=true
             break
         fi
         if [ "$i" -eq 15 ]; then
@@ -316,9 +418,16 @@ start_services() {
     done
 
     # Service Dashboard
-    echo -e "\n${BOLD}${GREEN}=================================================================="
-    echo "       🚀 ALL PLATFORM SERVICES ARE LIVE AND CONNECTED!           "
-    echo "==================================================================${RESET}"
+    if [ "$backend_ready" = true ] && [ "$chatbot_ready" = true ] && [ "$frontend_ready" = true ]; then
+        echo -e "\n${BOLD}${GREEN}=================================================================="
+        echo "       🚀 ALL PLATFORM SERVICES ARE LIVE AND CONNECTED!           "
+        echo -e "==================================================================${RESET}"
+    else
+        echo -e "\n${BOLD}${YELLOW}=================================================================="
+        echo "       ⚠️  PLATFORM STARTED WITH SERVICE WARNINGS / ERRORS          "
+        echo -e "==================================================================${RESET}"
+        echo -e "  Check logs in ${CYAN}$LOG_DIR${RESET} for any service that did not become ready."
+    fi
     echo -e "  🛍️  ${BOLD}Nova Customer Storefront (UI):${RESET}   ${CYAN}http://localhost:5173${RESET}"
     echo -e "  🛡️  ${BOLD}Nova Admin Dashboard (UI):${RESET}       ${CYAN}http://localhost:5173/admin${RESET}"
     echo -e "  ⚙️  ${BOLD}Nova Spring Boot REST API:${RESET}       ${CYAN}http://localhost:8080/api${RESET}"
@@ -329,6 +438,11 @@ start_services() {
     echo -e "  • Check health status:       ${BOLD}./start.sh status${RESET}"
     echo -e "  • Tail logs:                 ${BOLD}./start.sh logs [backend|chatbot|frontend]${RESET}"
     echo -e "==================================================================\n"
+
+    if [ "$has_crash" = true ]; then
+        echo -e "${RED}One or more services exited during startup. Fix the error above and re-run ./start.sh.${RESET}\n"
+        exit 1
+    fi
 
     if [ "$daemon_mode" = false ]; then
         echo -e "${YELLOW}Running in foreground. Press [Ctrl+C] to cleanly stop all services.${RESET}\n"

@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
-import { X, Lock, Mail, Eye, EyeOff, AlertCircle, CheckCircle2, ArrowRight, Shield } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, Eye, EyeOff } from 'lucide-react';
+import { AuthField, FormError, GoogleButton, OrDivider } from './AuthShell';
+import { DemoAccounts } from './DemoAccounts';
 import { useAuth } from '../../context/AuthContext';
 import { forgotPasswordApi } from '../../services/authApi';
 
@@ -19,12 +21,19 @@ export const AuthModal: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [agreeTerms, setAgreeTerms] = useState(true);
+  const [agreeTerms, setAgreeTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!authModalOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeAuthModal();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [authModalOpen, closeAuthModal]);
 
   if (!authModalOpen) return null;
 
@@ -40,25 +49,13 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const handleQuickDemoCustomer = async () => {
+  const handleDemoLogin = async (demoEmail: string, demoPassword: string) => {
     setError(null);
     setLoading(true);
     try {
-      await login('milind@example.com', 'password123');
+      await login(demoEmail, demoPassword);
     } catch (err: any) {
-      setError(err?.message || 'Demo login failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleQuickDemoAdmin = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      await login('admin@clothing.com', 'admin123');
-    } catch (err: any) {
-      setError(err?.message || 'Admin login failed');
+      setError(err?.message || 'Demo sign-in failed');
     } finally {
       setLoading(false);
     }
@@ -129,300 +126,181 @@ export const AuthModal: React.FC = () => {
     }
   };
 
+  const view = authModalView;
+  const title = view === 'login' ? 'Sign in' : view === 'register' ? 'Create an account' : 'Reset your password';
+  const intro =
+    view === 'login'
+      ? 'Sign in to add to your bag, save pieces and check out.'
+      : view === 'register'
+        ? 'Track orders, save pieces for later and check out faster.'
+        : 'Enter your email and we will send you a link to choose a new password.';
+  const toggle = (
+    <button
+      type="button"
+      onClick={() => setShowPassword(!showPassword)}
+      className="flex h-10 w-10 items-center justify-center rounded-full text-muted hover:text-ink"
+      aria-label={showPassword ? 'Hide password' : 'Show password'}
+    >
+      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+    </button>
+  );
+
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={closeAuthModal} aria-hidden="true" />
       <div
-        className="relative w-full max-w-md bg-white border border-[#e5e5e5] rounded-3xl p-6 sm:p-8 shadow-2xl animate-in zoom-in-95 duration-200"
-        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-title"
+        className="relative max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-white px-6 pb-8 pt-7 shadow-[0_24px_64px_-24px_rgba(0,0,0,0.35)] sm:max-w-[440px] sm:rounded-3xl sm:px-8"
       >
-        {/* Close Button */}
         <button
           onClick={closeAuthModal}
-          className="absolute top-5 right-5 w-9 h-9 flex items-center justify-center rounded-full hover:bg-[#f4f4f4] text-[#8a8a8a] hover:text-black transition-colors"
+          className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-full text-body hover:bg-paper hover:text-ink"
           aria-label="Close"
         >
-          <X className="w-5 h-5" />
+          <X className="h-5 w-5" strokeWidth={1.5} />
         </button>
 
-        {/* Modal Header */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center gap-2.5 mb-3">
-            <img src="/shirt.png" alt="Nova Logo" className="w-8 h-8 object-contain" />
-            <img
-              src="/nova-calligraphy.png"
-              srcSet="/nova-calligraphy.png 1x, /nova-calligraphy@2x.png 2x"
-              alt="Nova"
-              className="h-8 w-auto object-contain"
-            />
+        <h2 id="auth-modal-title" className="pr-10 font-display text-[36px] leading-none text-ink">
+          {title}
+        </h2>
+        <p className="mt-2 text-sm text-body">{intro}</p>
+
+        {view !== 'forgot' && (
+          <div className="mt-6">
+            <GoogleButton onClick={handleGoogleAuth} />
+            <OrDivider label="or with email" />
           </div>
-          <h2 className="text-2xl font-extrabold uppercase tracking-tight text-black">
-            {authModalView === 'login' && 'Sign In'}
-            {authModalView === 'register' && 'Create Account'}
-            {authModalView === 'forgot' && 'Reset Password'}
-          </h2>
-          <p className="text-xs text-[#5e5e5e] mt-1">
-            {authModalView === 'login' && 'Welcome back. Sign in to access your orders and wishlist.'}
-            {authModalView === 'register' && 'Join for seamless shopping, order tracking, and curated drops.'}
-            {authModalView === 'forgot' && 'Enter your email to receive recovery instructions.'}
-          </p>
-        </div>
+        )}
 
-        {/* Google OAuth Button (Available for login & register) */}
-        {authModalView !== 'forgot' && (
-          <div className="space-y-3 mb-5">
-            <button
-              type="button"
-              onClick={handleGoogleAuth}
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-3 px-4 py-3 bg-[#f8f8f8] hover:bg-[#ebebeb] active:scale-[0.99] border border-[#e5e5e5] rounded-full text-xs font-semibold text-black transition-all"
-            >
-              {/* Official Google G Icon */}
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                />
-              </svg>
-              <span>Continue with Google</span>
-            </button>
-
-            <div className="relative flex items-center my-4">
-              <div className="flex-1 border-t border-[#e5e5e5]" />
-              <span className="px-3 text-[10px] uppercase font-bold tracking-widest text-[#8a8a8a] whitespace-nowrap bg-white">
-                or with email
-              </span>
-              <div className="flex-1 border-t border-[#e5e5e5]" />
+        <div className={view === 'forgot' ? 'mt-6' : ''}>
+          {error && <FormError>{error}</FormError>}
+          {successMsg && (
+            <div role="status" className="mb-5 rounded-lg bg-[#e8f5ee] px-4 py-3 text-[13px] text-[#167a45]">
+              {successMsg}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Error / Success Alerts */}
-        {error && (
-          <div className="mb-4 p-3 rounded-xl bg-[#fff2f2] border border-[#fecaca] text-[#b91c1c] text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {successMsg && (
-          <div className="mb-4 p-3 rounded-xl bg-[#f0fdf4] border border-[#bbf7d0] text-[#15803d] text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{successMsg}</span>
-          </div>
-        )}
-
-        {/* Form Body */}
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          {authModalView === 'register' && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-bold text-black uppercase mb-1">
-                  First Name *
-                </label>
-                <input
-                  type="text"
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            {view === 'register' && (
+              <div className="grid grid-cols-2 gap-3">
+                <AuthField
+                  id="am-first"
+                  label="First name"
+                  autoComplete="given-name"
                   required
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
-                  placeholder="e.g. Milind"
-                  className="w-full px-3.5 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black"
                 />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-black uppercase mb-1">
-                  Last Name
-                </label>
-                <input
-                  type="text"
+                <AuthField
+                  id="am-last"
+                  label="Last name"
+                  autoComplete="family-name"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  placeholder="e.g. Verma"
-                  className="w-full px-3.5 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black"
                 />
               </div>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-[11px] font-bold text-black uppercase mb-1">
-              Email Address *
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-[#8a8a8a] absolute left-3.5 top-3" />
-              <input
-                type="email"
+            )}
+            <AuthField
+              id="am-email"
+              label="Email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@example.com"
+            />
+            {view !== 'forgot' && (
+              <AuthField
+                id="am-password"
+                label="Password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete={view === 'login' ? 'current-password' : 'new-password'}
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="w-full pl-10 pr-3.5 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={view === 'register' ? 'At least 6 characters' : undefined}
+                trailing={toggle}
+                aside={
+                  view === 'login' ? (
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal('forgot')}
+                      className="text-[13px] text-body underline underline-offset-4 hover:text-ink"
+                    >
+                      Forgot password?
+                    </button>
+                  ) : undefined
+                }
               />
-            </div>
-          </div>
-
-          {authModalView !== 'forgot' && (
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] font-bold text-black uppercase">Password *</label>
-                {authModalView === 'login' && (
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('forgot')}
-                    className="text-[11px] text-[#5e5e5e] hover:text-black font-medium transition-colors"
-                  >
-                    Forgot Password?
-                  </button>
-                )}
-              </div>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#8a8a8a] absolute left-3.5 top-3" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full pl-10 pr-10 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-2.5 text-[#8a8a8a] hover:text-black"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {authModalView === 'register' && (
-            <>
-              <div>
-                <label className="block text-[11px] font-bold text-black uppercase mb-1">
-                  Confirm Password *
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#8a8a8a] absolute left-3.5 top-3" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-[#f4f4f4] rounded-xl text-xs text-black placeholder:text-[#8a8a8a] focus:outline-none focus:ring-2 focus:ring-black"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-start gap-2 pt-1">
-                <input
-                  type="checkbox"
-                  id="agreeTerms"
-                  checked={agreeTerms}
-                  onChange={(e) => setAgreeTerms(e.target.checked)}
-                  className="mt-0.5 rounded border-[#e5e5e5] text-black focus:ring-black cursor-pointer"
-                />
-                <label htmlFor="agreeTerms" className="text-[11px] text-[#5e5e5e] cursor-pointer">
-                  I agree to the Storefront Terms & Privacy Policy.
-                </label>
-              </div>
-            </>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full mt-2 py-3 bg-black hover:bg-[#222222] text-white rounded-full text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 active:scale-[0.99] disabled:opacity-50"
-          >
-            {loading ? (
-              <span>Processing...</span>
-            ) : (
+            )}
+            {view === 'register' && (
               <>
-                <span>
-                  {authModalView === 'login' && 'Sign In'}
-                  {authModalView === 'register' && 'Create Account'}
-                  {authModalView === 'forgot' && 'Send Reset Link'}
-                </span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <AuthField
+                  id="am-confirm"
+                  label="Confirm password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                />
+                <label className="flex cursor-pointer items-start gap-3 text-[13px] text-body">
+                  <input
+                    type="checkbox"
+                    checked={agreeTerms}
+                    onChange={(e) => setAgreeTerms(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-ink"
+                  />
+                  <span>I agree to the Terms of Service and Privacy Policy.</span>
+                </label>
               </>
             )}
-          </button>
-        </form>
-
-        {/* Demo Fast Fill Pills */}
-        {authModalView === 'login' && (
-          <div className="mt-4 pt-3 border-t border-[#f4f4f4] flex flex-col sm:flex-row items-center justify-center gap-2">
             <button
-              type="button"
-              onClick={handleQuickDemoCustomer}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-[#f4f4f4] hover:bg-black hover:text-white text-[11px] font-semibold text-[#5e5e5e] transition-colors"
+              type="submit"
+              disabled={loading}
+              className="min-h-12 w-full rounded-full bg-ink text-[15px] font-medium text-white transition-colors hover:bg-[#2a2a2a] disabled:opacity-60"
             >
-              <span>👤 Customer (milind@example.com)</span>
+              {loading
+                ? 'Please wait…'
+                : view === 'login'
+                  ? 'Sign in'
+                  : view === 'register'
+                    ? 'Create account'
+                    : 'Send reset link'}
             </button>
-            <button
-              type="button"
-              onClick={handleQuickDemoAdmin}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black text-white hover:bg-[#222222] text-[11px] font-semibold transition-colors"
-            >
-              <Shield className="w-3 h-3 text-white" />
-              <span>🛡️ Admin (admin@clothing.com)</span>
-            </button>
-          </div>
-        )}
+          </form>
 
-        {/* View Switchers */}
-        <div className="mt-5 text-center text-xs text-[#5e5e5e]">
-          {authModalView === 'login' && (
-            <p>
-              Don't have an account yet?{' '}
-              <button
-                type="button"
-                onClick={() => openAuthModal('register')}
-                className="font-bold text-black hover:underline"
-              >
-                Create Account
-              </button>
-            </p>
-          )}
-
-          {authModalView === 'register' && (
-            <p>
-              Already registered?{' '}
-              <button
-                type="button"
-                onClick={() => openAuthModal('login')}
-                className="font-bold text-black hover:underline"
-              >
-                Sign In
-              </button>
-            </p>
-          )}
-
-          {authModalView === 'forgot' && (
-            <p>
-              Remember your credentials?{' '}
-              <button
-                type="button"
-                onClick={() => openAuthModal('login')}
-                className="font-bold text-black hover:underline"
-              >
-                Back to Sign In
-              </button>
-            </p>
+          {import.meta.env.DEV && view === 'login' && (
+            <DemoAccounts onLogin={(e, p) => handleDemoLogin(e, p)} disabled={loading} />
           )}
         </div>
+
+        <p className="mt-6 border-t border-line pt-5 text-sm text-body">
+          {view === 'login' && (
+            <>
+              New to Nova?{' '}
+              <button type="button" onClick={() => openAuthModal('register')} className="text-ink underline underline-offset-4">
+                Create an account
+              </button>
+            </>
+          )}
+          {view === 'register' && (
+            <>
+              Already have an account?{' '}
+              <button type="button" onClick={() => openAuthModal('login')} className="text-ink underline underline-offset-4">
+                Sign in
+              </button>
+            </>
+          )}
+          {view === 'forgot' && (
+            <button type="button" onClick={() => openAuthModal('login')} className="text-ink underline underline-offset-4">
+              Back to sign in
+            </button>
+          )}
+        </p>
       </div>
     </div>
   );

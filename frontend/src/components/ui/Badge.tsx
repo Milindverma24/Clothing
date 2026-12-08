@@ -12,15 +12,15 @@ export const Badge: React.FC<BadgeProps> = ({
   className = '',
 }) => {
   const styles = {
-    black: 'bg-black text-white',
-    white: 'bg-white text-black border border-black',
-    sale: 'bg-black text-white font-semibold',
-    'low-stock': 'bg-[#fff4e5] text-[#a15c00] border border-[#ffdda6]',
+    black: 'bg-white text-ink',
+    white: 'bg-white text-ink border border-line',
+    sale: 'bg-white text-sale',
+    'low-stock': 'bg-[#fff4e5] text-[#a15c00]',
   };
 
   return (
     <span
-      className={`inline-flex items-center px-3 py-1 rounded-full text-[11px] uppercase tracking-wider font-semibold ${styles[variant]} ${className}`}
+      className={`inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium ${styles[variant]} ${className}`}
     >
       {children}
     </span>

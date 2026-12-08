@@ -81,7 +81,7 @@ def _verify_local(token: str) -> AuthenticationContext:
         payload = jwt.decode(
             token,
             secret,
-            algorithms=["HS256"],
+            algorithms=["HS256", "HS384", "HS512"],
             options={"verify_exp": True},
         )
     except jwt.ExpiredSignatureError:
@@ -111,12 +111,12 @@ def _verify_local(token: str) -> AuthenticationContext:
 
 async def _verify_delegate(token: str) -> AuthenticationContext:
     """
-    Verifies identity by calling Spring Boot /api/auth/me.
+    Verifies identity by calling Spring Boot /api/account/me.
 
     Spring Boot performs the cryptographic check; we trust its response.
     This path avoids sharing JWT_SECRET with the Python service.
     """
-    url = f"{settings.SPRING_BOOT_BASE_URL}/api/auth/me"
+    url = f"{settings.SPRING_BOOT_BASE_URL}/api/account/me"
     headers = {
         "Authorization": f"Bearer {token}",
         "X-AI-Service-Key": settings.AI_SERVICE_API_KEY,
@@ -164,8 +164,9 @@ async def extract_auth_context(
     try:
         if mode == "delegate":
             return await _verify_delegate(token)
-        else:
-            return _verify_local(token)
+        if not settings.JWT_SECRET and not settings.is_production:
+            return await _verify_delegate(token)
+        return _verify_local(token)
     except Exception as e:
         logger.error("Unexpected error during JWT verification: %s", e)
         return AuthenticationContext(authenticated=False)

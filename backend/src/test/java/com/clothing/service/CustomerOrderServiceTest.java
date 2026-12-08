@@ -3,17 +3,20 @@ package com.clothing.service;
 import com.clothing.dto.ReturnOrderRequest;
 import com.clothing.entity.Order;
 import com.clothing.entity.OrderItem;
+import com.clothing.entity.ReturnRequest;
 import com.clothing.entity.User;
 import com.clothing.exception.ApiException;
 import com.clothing.repository.OrderRepository;
 import com.clothing.repository.ProductRepository;
+import com.clothing.repository.ReturnRequestRepository;
 import com.clothing.repository.UserNotificationRepository;
 import com.clothing.repository.UserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -45,7 +48,25 @@ class CustomerOrderServiceTest {
     @Mock
     private CouponService couponService;
 
-    @InjectMocks
+    // Collaborators of the real ReturnWorkflowService, so these tests exercise the shared ₹5,000 rule.
+    @Mock
+    private ReturnRequestRepository returnRequestRepository;
+
+    @Mock
+    private OrderLifecycleService orderLifecycleService;
+
+    @Mock
+    private InventoryService inventoryService;
+
+    @Mock
+    private OrderAuditService auditService;
+
+    @Mock
+    private IdempotencyService idempotencyService;
+
+    @Mock
+    private EntityManager entityManager;
+
     private CustomerOrderService orderService;
 
     private User testUser;
@@ -53,6 +74,19 @@ class CustomerOrderServiceTest {
 
     @BeforeEach
     void setUp() {
+        ReturnWorkflowService returnWorkflowService = new ReturnWorkflowService(
+            orderRepository, returnRequestRepository, orderLifecycleService, inventoryService,
+            auditService, idempotencyService, notificationRepository, entityManager, new ObjectMapper());
+        orderService = new CustomerOrderService(
+            orderRepository, userRepository, productRepository, notificationRepository, couponService, returnWorkflowService);
+        lenient().when(returnRequestRepository.save(any(ReturnRequest.class))).thenAnswer(invocation -> {
+            ReturnRequest rr = invocation.getArgument(0);
+            if (rr.getId() == null) {
+                rr.setId(77L);
+            }
+            return rr;
+        });
+
         testUser = new User();
         testUser.setId(1L);
         testUser.setEmail("alice@nova.demo");
@@ -98,6 +132,26 @@ class CustomerOrderServiceTest {
         assertEquals("alice@okhdfcbank", result.getRefundUpiId());
         assertEquals(new BigDecimal("1499.00"), result.getRefundAmount());
         assertNotNull(result.getPickupDate());
+        assertEquals("RETURN_APPROVED", result.getStatus());
+        verify(inventoryService, times(1)).restockOrderItems(deliveredOrder);
+    }
+
+    @Test
+    @DisplayName("Client-supplied refundAmount is ignored: threshold uses the stored order total")
+    void testClientRefundAmountCannotBypassApproval() {
+        deliveredOrder.setTotal(new BigDecimal("8999.00"));
+        when(orderRepository.findByIdAndUserId(101L, 1L)).thenReturn(Optional.of(deliveredOrder));
+        when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ReturnOrderRequest req = new ReturnOrderRequest("Changed mind", "Trying to skip review");
+        req.setRefundAmount(new BigDecimal("100.00"));
+
+        Order result = orderService.requestReturn(1L, 101L, req);
+
+        assertEquals("RETURN_PENDING_APPROVAL", result.getStatus());
+        assertEquals("AWAITING_APPROVAL", result.getReturnStatus());
+        assertEquals(new BigDecimal("8999.00"), result.getRefundAmount());
+        verify(inventoryService, never()).restockOrderItems(any());
     }
 
     @Test
@@ -118,6 +172,8 @@ class CustomerOrderServiceTest {
         assertTrue(result.getRefundReference().startsWith("RF-PENDING-"));
         assertTrue(result.getReturnTrackingNumber().startsWith("RET-PENDING-"));
         assertEquals("bob@upi", result.getRefundUpiId());
+        assertEquals("RETURN_PENDING_APPROVAL", result.getStatus());
+        verify(inventoryService, never()).restockOrderItems(any());
     }
 
     @Test

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type { User, AuthResponse } from '../types';
 import {
   getStoredToken,
@@ -45,7 +45,7 @@ interface AuthContextType {
     phone?: string;
     avatarUrl?: string;
   }) => Promise<User>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<string>;
+  changePassword: (currentPassword: string, newPassword: string, confirmNewPassword: string) => Promise<string>;
   unlinkGoogle: () => Promise<string>;
   deleteAccount: () => Promise<string>;
   openAuthModal: (view?: 'login' | 'register' | 'forgot', callback?: () => void) => void;
@@ -92,20 +92,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const inFlightLoadRef = useRef<{ token: string; promise: Promise<User | null> } | null>(null);
+
   // Load user profile if token exists
   const loadUser = useCallback(async () => {
     const currentToken = getStoredToken();
     if (!currentToken) {
       setUser(null);
+      setToken(null);
       setIsLoading(false);
       return;
     }
 
     try {
-      const me = await getMeApi();
+      let mePromise: Promise<User | null>;
+      if (inFlightLoadRef.current?.token === currentToken) {
+        mePromise = inFlightLoadRef.current.promise;
+      } else {
+        mePromise = getMeApi().finally(() => {
+          if (inFlightLoadRef.current?.token === currentToken) {
+            inFlightLoadRef.current = null;
+          }
+        });
+        inFlightLoadRef.current = { token: currentToken, promise: mePromise };
+      }
+
+      const me = await mePromise;
       setUser(me);
-    } catch (err) {
-      console.warn('Failed to load user session, token may be expired:', err);
+    } catch {
       removeStoredToken();
       setToken(null);
       setUser(null);
@@ -185,8 +199,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return updated;
   };
 
-  const changePassword = async (currentPassword: string, newPassword: string): Promise<string> => {
-    return await changePasswordApi({ currentPassword, newPassword });
+  const changePassword = async (
+    currentPassword: string,
+    newPassword: string,
+    confirmNewPassword: string
+  ): Promise<string> => {
+    const msg = await changePasswordApi({ currentPassword, newPassword, confirmNewPassword });
+    await loadUser();
+    return msg;
   };
 
   const unlinkGoogle = async (): Promise<string> => {

@@ -1,6 +1,7 @@
 package com.clothing.controller;
 
 import com.clothing.dto.ApiResponse;
+import com.clothing.dto.InstantSearchDTO;
 import com.clothing.dto.SearchResponseDTO;
 import com.clothing.service.ProductSearchService;
 import org.springframework.http.ResponseEntity;
@@ -36,7 +37,8 @@ public class ProductSearchController {
             @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "recommended") String sort) {
+            @RequestParam(defaultValue = "recommended") String sort,
+            @RequestParam(defaultValue = "false") boolean exact) {
 
         // Validate pagination parameters to prevent resource exhaustion
         int safePage = Math.max(0, page);
@@ -44,10 +46,22 @@ public class ProductSearchController {
 
         SearchResponseDTO response = searchService.search(
                 q, gender, masterCategory, subCategory, articleType,
-                baseColour, usage, minPrice, maxPrice, safePage, safeSize, sort
+                baseColour, usage, minPrice, maxPrice, safePage, safeSize, sort, exact
         );
 
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    /**
+     * Live results for the header search: suggestions, matching product types, top products and
+     * total, with spelling correction. GET /api/products/search/instant?q=blak+shrit
+     */
+    @GetMapping("/instant")
+    public ResponseEntity<ApiResponse<InstantSearchDTO>> instantSearch(
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "6") int limit) {
+        String query = q.length() > 100 ? q.substring(0, 100) : q;
+        return ResponseEntity.ok(ApiResponse.ok(searchService.instantSearch(query, limit)));
     }
 
     /**

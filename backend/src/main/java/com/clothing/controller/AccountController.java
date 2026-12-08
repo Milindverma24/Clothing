@@ -72,22 +72,61 @@ public class AccountController {
         User user = userRepository.findById(principal.getId())
             .orElseThrow(() -> new ApiException("User not found"));
 
-        if (body.containsKey("firstName") && !body.get("firstName").isBlank()) {
-            user.setFirstName(body.get("firstName").trim());
+        String firstName = trimmed(body.get("firstName"));
+        String lastName = trimmed(body.get("lastName"));
+        String phone = trimmed(body.get("phone"));
+        String avatarUrl = trimmed(body.get("avatarUrl"));
+        if (body.containsKey("firstName")) {
+            if (firstName.isEmpty() || firstName.length() > 60) {
+                throw new ApiException("Please enter a first name (up to 60 characters).");
+            }
+            user.setFirstName(firstName);
         }
         if (body.containsKey("lastName")) {
-            user.setLastName(body.get("lastName").trim());
+            if (lastName.length() > 60) {
+                throw new ApiException("Last name can be up to 60 characters.");
+            }
+            user.setLastName(lastName);
         }
         if (body.containsKey("phone")) {
-            user.setPhone(body.get("phone").trim());
+            long digits = phone.chars().filter(Character::isDigit).count();
+            if (!phone.isEmpty() && (!phone.matches("^\\+?[0-9 ()-]+$") || digits < 7 || digits > 15)) {
+                throw new ApiException("Please enter a valid phone number, e.g. +91 98765 43210.");
+            }
+            user.setPhone(phone.isEmpty() ? null : phone);
         }
         if (body.containsKey("avatarUrl")) {
-            user.setAvatarUrl(body.get("avatarUrl").trim());
+            if (!avatarUrl.isEmpty() && (avatarUrl.length() > 500 || !avatarUrl.matches("^https?://\\S+$"))) {
+                throw new ApiException("The photo link must be a web address starting with https://.");
+            }
+            user.setAvatarUrl(avatarUrl.isEmpty() ? null : avatarUrl);
         }
         user.setUpdatedAt(LocalDateTime.now());
         user = userRepository.save(user);
 
         return ResponseEntity.ok(ApiResponse.ok(UserDto.fromEntity(user), "Profile updated successfully"));
+    }
+
+    @PatchMapping("/preferences")
+    public ResponseEntity<ApiResponse<UserDto>> updatePreferences(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @RequestBody Map<String, Boolean> body
+    ) {
+        if (principal == null) {
+            throw new ApiException("Unauthorized");
+        }
+        User user = userRepository.findById(principal.getId())
+            .orElseThrow(() -> new ApiException("User not found"));
+        if (body.containsKey("newDrops")) user.setPrefNewDrops(Boolean.TRUE.equals(body.get("newDrops")));
+        if (body.containsKey("recommendations")) user.setPrefRecommendations(Boolean.TRUE.equals(body.get("recommendations")));
+        if (body.containsKey("newsletter")) user.setPrefNewsletter(Boolean.TRUE.equals(body.get("newsletter")));
+        user.setUpdatedAt(LocalDateTime.now());
+        user = userRepository.save(user);
+        return ResponseEntity.ok(ApiResponse.ok(UserDto.fromEntity(user), "Email preferences saved"));
+    }
+
+    private static String trimmed(String value) {
+        return value == null ? "" : value.trim();
     }
 
     // SECURITY & PASSWORD
@@ -172,7 +211,7 @@ public class AccountController {
 
     // WISHLIST
     @GetMapping("/wishlist")
-    public ResponseEntity<ApiResponse<List<Product>>> getWishlist(
+    public ResponseEntity<ApiResponse<List<ProductSearchDTO>>> getWishlist(
         @AuthenticationPrincipal UserPrincipal principal
     ) {
         return ResponseEntity.ok(ApiResponse.ok(wishlistService.getUserWishlist(principal.getId())));
@@ -260,6 +299,14 @@ public class AccountController {
         @AuthenticationPrincipal UserPrincipal principal
     ) {
         return ResponseEntity.ok(ApiResponse.ok(reviewService.getUserReviews(principal.getId())));
+    }
+
+    /** Catalog ids of pieces from received orders that the customer has not reviewed yet. */
+    @GetMapping("/reviews/pending")
+    public ResponseEntity<ApiResponse<List<Long>>> getPendingReviews(
+        @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(reviewService.getReviewableProductIds(principal.getId())));
     }
 
     @PostMapping("/reviews")

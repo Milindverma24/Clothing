@@ -1,5 +1,6 @@
 package com.clothing.service;
 
+import com.clothing.dto.ProductSearchDTO;
 import com.clothing.entity.Product;
 import com.clothing.entity.User;
 import com.clothing.entity.WishlistItem;
@@ -19,50 +20,56 @@ public class WishlistService {
     private final WishlistItemRepository wishlistRepository;
     private final UserRepository userRepository;
     private final ProductRepository productRepository;
+    private final ProductSearchService productSearchService;
 
     public WishlistService(
         WishlistItemRepository wishlistRepository,
         UserRepository userRepository,
-        ProductRepository productRepository
+        ProductRepository productRepository,
+        ProductSearchService productSearchService
     ) {
         this.wishlistRepository = wishlistRepository;
         this.userRepository = userRepository;
         this.productRepository = productRepository;
+        this.productSearchService = productSearchService;
     }
 
+    /** Saved pieces as storefront cards (live price, sizes and stock), newest first. */
     @Transactional(readOnly = true)
-    public List<Product> getUserWishlist(Long userId) {
+    public List<ProductSearchDTO> getUserWishlist(Long userId) {
         return wishlistRepository.findAllByUserIdOrderByCreatedAtDesc(userId)
             .stream()
             .map(WishlistItem::getProduct)
+            .map(productSearchService::mapToDTO)
             .collect(Collectors.toList());
     }
 
+    /** The ids the storefront uses (catalog ids), so its saved state matches the server's. */
     @Transactional(readOnly = true)
     public List<Long> getUserWishlistProductIds(Long userId) {
         return wishlistRepository.findAllByUserIdOrderByCreatedAtDesc(userId)
             .stream()
-            .map(item -> item.getProduct().getId())
+            .map(item -> ProductRepository.clientIdOf(item.getProduct()))
             .collect(Collectors.toList());
     }
 
     @Transactional
     public void addToWishlist(Long userId, Long productId) {
-        if (wishlistRepository.existsByUserIdAndProductId(userId, productId)) {
+        Product product = productRepository.findByClientId(productId)
+            .orElseThrow(() -> new ApiException("Product not found"));
+        if (wishlistRepository.existsByUserIdAndProductId(userId, product.getId())) {
             return;
         }
 
         User user = userRepository.findById(userId)
             .orElseThrow(() -> new ApiException("User not found"));
-        Product product = productRepository.findById(productId)
-            .orElseThrow(() -> new ApiException("Product not found"));
-
         wishlistRepository.save(new WishlistItem(user, product));
     }
 
     @Transactional
     public void removeFromWishlist(Long userId, Long productId) {
-        wishlistRepository.deleteByUserIdAndProductId(userId, productId);
+        Long rowId = productRepository.findByClientId(productId).map(Product::getId).orElse(productId);
+        wishlistRepository.deleteByUserIdAndProductId(userId, rowId);
     }
 
     @Transactional
@@ -75,11 +82,11 @@ public class WishlistService {
             .orElseThrow(() -> new ApiException("User not found"));
 
         for (Long productId : productIds) {
-            if (!wishlistRepository.existsByUserIdAndProductId(userId, productId)) {
-                productRepository.findById(productId).ifPresent(product -> {
+            productRepository.findByClientId(productId).ifPresent(product -> {
+                if (!wishlistRepository.existsByUserIdAndProductId(userId, product.getId())) {
                     wishlistRepository.save(new WishlistItem(user, product));
-                });
-            }
+                }
+            });
         }
 
         return getUserWishlistProductIds(userId);

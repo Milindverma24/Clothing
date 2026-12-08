@@ -1,141 +1,168 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, ShoppingBag, Trash2, ArrowLeft } from 'lucide-react';
+import { X } from 'lucide-react';
+import type { Product } from '../../types';
 import { useShop } from '../../context/ShopContext';
 import { useAuth } from '../../context/AuthContext';
-import { Button } from '../../components/ui/Button';
+import { discountPercent, formatPrice, inStockSizes } from '../../components/product/productFormat';
+import { cn } from '../../utils/cn';
+import { CatalogGate } from '../../components/product/CatalogStates';
 
 export const WishlistPage: React.FC = () => {
-  const { wishlist, products, toggleWishlist, addToCart } = useShop();
+  const { wishlist, products } = useShop();
   const { isAuthenticated, openAuthModal } = useAuth();
-
-  const savedProducts = products.filter((p) => wishlist.includes(p.id));
+  const saved = products.filter((p) => wishlist.includes(p.id));
 
   if (!isAuthenticated) {
     return (
-      <div className="max-w-md mx-auto px-4 py-24 text-center">
-        <div className="w-16 h-16 rounded-full bg-[#f4f4f4] flex items-center justify-center mx-auto mb-4 text-[#8a8a8a]">
-          <Heart className="w-7 h-7" />
-        </div>
-        <span className="text-xs uppercase font-bold tracking-widest text-[#8a8a8a] block mb-2">
-          AUTHENTICATION REQUIRED
-        </span>
-        <h2 className="text-2xl font-bold uppercase tracking-tight text-black mb-2">
-          Sign In to Access Your Wishlist
-        </h2>
-        <p className="text-sm text-[#5e5e5e] mb-8 leading-relaxed">
-          Sign in to save and manage your favorite pieces, synchronize your wishlist across devices, and receive back-in-stock alerts.
-        </p>
-        <div className="flex flex-col gap-3">
-          <Button variant="primary" size="md" onClick={() => openAuthModal('login')}>
-            Sign In / Register
-          </Button>
-          <Link to="/shop">
-            <Button variant="subtle" size="md">
-              Explore Products
-            </Button>
-          </Link>
+      <div className="mx-auto max-w-md px-4 py-28 text-center">
+        <h1 className="font-display text-[40px] leading-none">Your wishlist</h1>
+        <p className="mt-4 text-[15px] text-body">Sign in to save pieces and find them again on any device.</p>
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:justify-center">
+          <button
+            onClick={() => openAuthModal('login')}
+            className="min-h-12 rounded-full bg-ink px-7 text-sm font-medium text-white hover:bg-[#2a2a2a]"
+          >
+            Sign in
+          </button>
+          <button
+            onClick={() => openAuthModal('register')}
+            className="min-h-12 rounded-full border border-line-strong px-7 text-sm font-medium hover:border-ink"
+          >
+            Create an account
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-      <div className="mb-6">
-        <Link
-          to="/shop"
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#f4f4f4] hover:bg-black hover:text-white text-xs font-semibold text-black transition-all group"
-        >
-          <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" />
-          <span>Continue Shopping</span>
+    <div className="mx-auto max-w-[1440px] px-4 pb-8 pt-6 sm:px-6 sm:pt-8 lg:px-8">
+      <nav aria-label="Breadcrumb" className="text-[13px] text-muted">
+        <Link to="/" className="hover:text-ink">
+          Home
         </Link>
-      </div>
-
-      <div className="pb-8 mb-8 border-b border-[#e5e5e5]">
-        <span className="text-xs uppercase font-bold tracking-widest text-[#8a8a8a] block mb-1">
-          SAVED PIECES
+        <span className="mx-2" aria-hidden="true">
+          /
         </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold uppercase tracking-tight text-black">
-          My Wishlist
-        </h1>
-        <p className="text-xs text-[#5e5e5e] mt-1 font-medium">
-          {savedProducts.length} {savedProducts.length === 1 ? 'item' : 'items'} saved
-        </p>
-      </div>
-
-      {savedProducts.length === 0 ? (
-        <div className="py-24 text-center max-w-md mx-auto">
-          <div className="w-16 h-16 rounded-full bg-[#f4f4f4] flex items-center justify-center mx-auto mb-4 text-[#8a8a8a]">
-            <Heart className="w-7 h-7" />
-          </div>
-          <h2 className="text-xl font-bold uppercase tracking-tight text-black mb-2">
-            Your Wishlist Is Empty
-          </h2>
-          <p className="text-sm text-[#5e5e5e] mb-8 leading-relaxed">
-            Save pieces you want to come back to. Explore our new season releases and discover everyday movement pieces.
+        <span className="text-ink">Wishlist</span>
+      </nav>
+      <header className="mt-6 flex items-end justify-between gap-4 border-b border-line pb-8 sm:mt-8">
+        <div>
+          <h1 className="font-display text-[44px] leading-none sm:text-[64px]">Wishlist</h1>
+          <p className="mt-3 text-[15px] text-body">
+            {wishlist.length === 0
+              ? 'Nothing saved yet.'
+              : `${wishlist.length} saved ${wishlist.length === 1 ? 'piece' : 'pieces'}`}
           </p>
-          <Link to="/shop">
-            <Button variant="primary" size="md">
-              Explore Products
-            </Button>
-          </Link>
         </div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6 lg:gap-8">
-          {savedProducts.map((product) => (
-            <div
-              key={product.id}
-              className="flex flex-col bg-white rounded-2xl overflow-hidden border border-[#f4f4f4] group"
-            >
-              <div className="relative aspect-[4/5] bg-[#f4f4f4] overflow-hidden rounded-2xl">
-                <Link to={`/products/${product.slug}`}>
-                  <img
-                    src={product.images[0] || '/images/15970.jpg'}
-                    alt={product.name}
-                    className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
-                  />
-                </Link>
-                <button
-                  onClick={() => toggleWishlist(product.id)}
-                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 text-black hover:bg-black hover:text-white flex items-center justify-center transition-colors shadow-sm"
-                  aria-label="Remove item"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+      </header>
 
-              <div className="p-3 flex flex-col justify-between flex-1">
-                <div>
-                  <span className="text-[11px] font-semibold text-[#8a8a8a] uppercase tracking-wider block mb-0.5">
-                    {product.articleType || product.masterCategory}
-                  </span>
-                  <Link
-                    to={`/products/${product.slug}`}
-                    className="text-sm font-semibold text-black hover:underline line-clamp-1 mb-1.5"
-                  >
-                    {product.name}
-                  </Link>
-                  <span className="text-sm font-bold text-black block mb-3">
-                    ₹{product.basePrice.toLocaleString('en-IN')}
-                  </span>
-                </div>
-
-                <Button
-                  variant="primary"
-                  size="sm"
-                  fullWidth
-                  onClick={() => addToCart(product, 'M', product.baseColour || 'Black', 1)}
-                  className="flex items-center justify-center gap-1.5"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  <span>Move to Bag</span>
-                </Button>
-              </div>
+      <div className="mt-10">
+        <CatalogGate>
+          {saved.length === 0 ? (
+            <div className="mx-auto max-w-md py-14 text-center">
+              <h2 className="font-display text-[32px] leading-none">Your wishlist is empty.</h2>
+              <p className="mt-3 text-sm text-body">Tap the heart on any piece to save it here for later.</p>
+              <Link
+                to="/shop"
+                className="mt-8 inline-flex min-h-12 items-center rounded-full bg-ink px-7 text-sm font-medium text-white hover:bg-[#2a2a2a]"
+              >
+                Explore products
+              </Link>
             </div>
-          ))}
+          ) : (
+            <ul className="grid grid-cols-2 gap-x-3 gap-y-10 sm:gap-x-5 md:grid-cols-3 xl:grid-cols-4">
+              {saved.map((p) => (
+                <li key={p.id}>
+                  <WishlistItem product={p} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </CatalogGate>
+      </div>
+    </div>
+  );
+};
+
+const WishlistItem: React.FC<{ product: Product }> = ({ product }) => {
+  const { toggleWishlist, addToCart } = useShop();
+  const sizes = inStockSizes(product);
+  const [size, setSize] = useState<string>('');
+  const off = discountPercent(product);
+  const href = `/products/${product.slug}`;
+
+  const moveToBag = () => {
+    if (!size) return;
+    addToCart(product, size, product.baseColour, 1);
+    toggleWishlist(product.id);
+  };
+
+  return (
+    <article className="flex h-full flex-col">
+      <div className="relative">
+        <Link
+          to={href}
+          tabIndex={-1}
+          aria-hidden="true"
+          className="block aspect-[4/5] overflow-hidden rounded-2xl bg-paper"
+        >
+          <img src={product.images[0]} alt="" loading="lazy" className="product-photo h-full w-full object-cover" />
+        </Link>
+        <button
+          onClick={() => toggleWishlist(product.id)}
+          className="absolute right-1.5 top-1.5 flex h-11 w-11 items-center justify-center"
+          aria-label={`Remove ${product.name} from wishlist`}
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-ink hover:bg-white">
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </span>
+        </button>
+      </div>
+      <Link to={href} className="mt-3 line-clamp-1 text-sm text-ink hover:underline hover:underline-offset-4">
+        {product.name}
+      </Link>
+      <p className="text-[13px] text-muted">{product.baseColour}</p>
+      <p className="mt-1 flex items-baseline gap-2 text-sm">
+        <span className="font-medium">{formatPrice(product.basePrice)}</span>
+        {off > 0 && product.compareAtPrice && (
+          <span className="text-[13px] text-muted line-through">{formatPrice(product.compareAtPrice)}</span>
+        )}
+      </p>
+
+      {sizes.length === 0 ? (
+        <p className="mt-3 text-[13px] text-muted">Out of stock</p>
+      ) : (
+        <div className="mt-3 flex gap-2">
+          <label className="sr-only" htmlFor={`size-${product.id}`}>
+            Size for {product.name}
+          </label>
+          <select
+            id={`size-${product.id}`}
+            value={size}
+            onChange={(e) => setSize(e.target.value)}
+            className="min-h-11 min-w-0 flex-1 rounded-full border border-line-strong bg-white px-3 text-[13px] focus:border-ink focus:outline-none"
+          >
+            <option value="">Size</option>
+            {sizes.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={moveToBag}
+            disabled={!size}
+            className={cn(
+              'min-h-11 flex-[1.4] rounded-full px-3 text-[13px] font-medium transition-colors',
+              size ? 'bg-ink text-white hover:bg-[#2a2a2a]' : 'cursor-not-allowed bg-paper text-muted',
+            )}
+          >
+            Move to bag
+          </button>
         </div>
       )}
-    </div>
+    </article>
   );
 };

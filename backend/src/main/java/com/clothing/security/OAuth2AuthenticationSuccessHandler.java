@@ -91,6 +91,15 @@ public class OAuth2AuthenticationSuccessHandler extends SimpleUrlAuthenticationS
             auditLogRepository.save(new SecurityAuditLog(user.getId(), "ACCOUNT_CREATED", request.getRemoteAddr(), "Registered via Google OAuth"));
             auditLogRepository.save(new SecurityAuditLog(user.getId(), "GOOGLE_LOGIN_SUCCESS", request.getRemoteAddr(), "Initial Google Login"));
         } else {
+            // A deactivated or suspended account must not get a session through Google either.
+            String status = user.getStatus();
+            if ("DEACTIVATED".equalsIgnoreCase(status) || "SUSPENDED".equalsIgnoreCase(status)) {
+                String message = "DEACTIVATED".equalsIgnoreCase(status)
+                    ? "This account has been deactivated. Please contact support to reactivate."
+                    : "This account is currently suspended. Please contact customer support.";
+                getRedirectStrategy().sendRedirect(request, response, redirectUrl + "?error=" + URLEncoder.encode(message, StandardCharsets.UTF_8));
+                return;
+            }
             // Existing user: link Google provider if not yet linked
             user.setLastLoginAt(LocalDateTime.now());
             user.setEmailVerified(true);

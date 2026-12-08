@@ -67,10 +67,13 @@ public class Product {
     @Column(name = "searchable_content", columnDefinition = "TEXT")
     private String searchableContent;
 
+    // Batch-loaded so catalog-wide scans (search, discovery) avoid one query per product.
     @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
+    @org.hibernate.annotations.BatchSize(size = 100)
     private List<ProductVariant> variants = new ArrayList<>();
 
     @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
+    @org.hibernate.annotations.BatchSize(size = 100)
     private List<ProductImage> images = new ArrayList<>();
 
     @ManyToOne(fetch = FetchType.LAZY)

@@ -159,7 +159,7 @@ public class OrderLifecycleService {
             .existsByOrderIdAndCustomerIdAndStatusIn(order.getId(), customerId, List.of("REQUESTED", "PROCESSING"));
         boolean hasActiveReturn = returnRequestRepository
             .existsByOrderIdAndCustomerIdAndStatusIn(order.getId(), customerId,
-                List.of("REQUESTED", "APPROVED", "PICKUP_SCHEDULED", "PICKED_UP", "PROCESSING", "COMPLETED"));
+                List.of("REQUESTED", "PENDING_APPROVAL", "APPROVED", "PICKUP_SCHEDULED", "PICKED_UP", "PROCESSING", "COMPLETED"));
 
         List<OrderActionItemDTO> actions = new ArrayList<>();
 
@@ -182,20 +182,13 @@ public class OrderLifecycleService {
         }
         actions.add(new OrderActionItemDTO("CANCEL_ORDER", canCancel, canCancel ? null : cancelReason, null));
 
-        // RETURN_ORDER
-        boolean statusAllowsReturn = List.of("DELIVERED", "SHIPPED").contains(status);
-        boolean canReturn = statusAllowsReturn && within14Days && !hasActiveReturn && !"CANCELLED".equals(status);
-        String returnReason = null;
-        if (!statusAllowsReturn) {
-            returnReason = "Order must be delivered before initiating a return";
-        } else if (!within14Days) {
-            returnReason = "The 14-day return window has expired";
-        } else if (hasActiveReturn) {
-            returnReason = "Return request has already been submitted";
-        } else if ("CANCELLED".equals(status)) {
-            returnReason = "Cancelled orders cannot be returned";
-        }
-        actions.add(new OrderActionItemDTO("RETURN_ORDER", canReturn, canReturn ? null : returnReason, within14Days ? daysRemaining : 0));
+        // RETURN_ORDER (same rule as the return workflow)
+        boolean hasAnyReturn = hasActiveReturn
+            || returnRequestRepository.existsByOrderId(order.getId())
+            || (order.getReturnStatus() != null && !"NONE".equalsIgnoreCase(order.getReturnStatus()));
+        String returnReason = OrderStatusPolicy.returnIneligibilityReason(status, orderDate, hasAnyReturn, LocalDateTime.now());
+        boolean canReturn = returnReason == null;
+        actions.add(new OrderActionItemDTO("RETURN_ORDER", canReturn, returnReason, within14Days ? daysRemaining : 0));
 
         // VIEW_DETAILS
         actions.add(new OrderActionItemDTO("VIEW_DETAILS", true));
@@ -239,7 +232,7 @@ public class OrderLifecycleService {
 
         boolean hasActiveReturn = returnRequestRepository
             .existsByOrderIdAndCustomerIdAndStatusIn(order.getId(), customerId,
-                List.of("REQUESTED", "APPROVED", "PICKUP_SCHEDULED", "PICKED_UP", "PROCESSING", "COMPLETED"));
+                List.of("REQUESTED", "PENDING_APPROVAL", "APPROVED", "PICKUP_SCHEDULED", "PICKED_UP", "PROCESSING", "COMPLETED"));
         if (hasActiveReturn) {
             throw new ApiException("Cannot cancel order with active return workflow.");
         }
@@ -304,141 +297,9 @@ public class OrderLifecycleService {
     }
 
     /**
-     * 9. RETURN ORDER: Transactional return workflow with 14-day calculation from ORDER DATE.
-     */
-    @Transactional
-    public ReturnOrderResponseDTO returnOrder(Long customerId, String idOrOrderNumber, ReturnOrderRequestDTO request, String idempotencyKey) {
-        // Idempotency verification
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            Optional<IdempotencyRecord> existing = idempotencyService.findRecord(idempotencyKey, customerId);
-            if (existing.isPresent()) {
-                try {
-                    return objectMapper.readValue(existing.get().getResponsePayload(), ReturnOrderResponseDTO.class);
-                } catch (Exception ignored) {}
-            }
-        }
-
-        Order order = findUserOrder(customerId, idOrOrderNumber);
-        String currentStatus = order.getStatus() != null ? order.getStatus().trim().toUpperCase() : "CONFIRMED";
-
-        if ("CANCELLED".equals(currentStatus)) {
-            throw new ApiException("Order #" + order.getOrderNumber() + " is cancelled and cannot be returned.");
-        }
-
-        if (!List.of("DELIVERED", "SHIPPED").contains(currentStatus)) {
-            throw new ApiException("Order cannot be returned. Only delivered or shipped orders are eligible for return (Current status: " + currentStatus + ").");
-        }
-
-        // Section 10: 14-day return period starts from ORDER DATE / PURCHASE DATE
-        LocalDateTime orderDate = order.getCreatedAt() != null ? order.getCreatedAt() : LocalDateTime.now();
-        if (!isWithin14Days(orderDate)) {
-            throw new ApiException("The 14-day return window has expired. Orders can only be returned within 14 days of order purchase date.");
-        }
-
-        boolean hasActiveReturn = returnRequestRepository
-            .existsByOrderIdAndCustomerIdAndStatusIn(order.getId(), customerId,
-                List.of("REQUESTED", "APPROVED", "PICKUP_SCHEDULED", "PICKED_UP", "PROCESSING", "COMPLETED"));
-        if (hasActiveReturn) {
-            throw new ApiException("A return request has already been submitted for Order #" + order.getOrderNumber() + ".");
-        }
-
-        String reason = (request != null && request.getReason() != null && !request.getReason().isBlank())
-            ? request.getReason().trim()
-            : "Size/fit issue";
-
-        ReturnRequest rr = new ReturnRequest(
-            order,
-            order.getUser(),
-            reason,
-            "REQUESTED",
-            order.getTotal() != null ? order.getTotal() : BigDecimal.ZERO,
-            "PENDING"
-        );
-        if (request != null) {
-            rr.setComment(request.getComment());
-            rr.setUpiId(request.getUpiId());
-            rr.setPickupAddress(request.getPickupAddress() != null && !request.getPickupAddress().isBlank()
-                ? request.getPickupAddress()
-                : order.getShippingAddress());
-        }
-
-        // Attach items to return request
-        if (request != null && request.getItems() != null && !request.getItems().isEmpty()) {
-            for (ReturnOrderItemRequestDTO itReq : request.getItems()) {
-                OrderItem matchedItem = order.getItems().stream()
-                    .filter(oi -> oi.getId().equals(itReq.getOrderItemId()))
-                    .findFirst()
-                    .orElse(null);
-
-                if (matchedItem != null) {
-                    int qty = itReq.getQuantity() != null && itReq.getQuantity() > 0 ? itReq.getQuantity() : 1;
-                    if (qty > matchedItem.getQuantity()) {
-                        qty = matchedItem.getQuantity();
-                    }
-                    ReturnRequestItem rri = new ReturnRequestItem(rr, matchedItem, qty, itReq.getReason() != null ? itReq.getReason() : reason);
-                    rr.addItem(rri);
-                }
-            }
-        } else if (order.getItems() != null) {
-            for (OrderItem oi : order.getItems()) {
-                ReturnRequestItem rri = new ReturnRequestItem(rr, oi, oi.getQuantity(), reason);
-                rr.addItem(rri);
-            }
-        }
-
-        rr = returnRequestRepository.save(rr);
-
-        // 12. Update order status in DB
-        order.setStatus("RETURN_REQUESTED");
-        order.setReturnStatus("REQUESTED");
-        order.setReturnReason(reason);
-        order = orderRepository.save(order);
-
-        // 24. Audit logging
-        auditService.logMutation(customerId, order.getId(), "RETURN_REQUESTED", "CUSTOMER", idempotencyKey, "Reason: " + reason);
-
-        // Notification
-        if (order.getUser() != null) {
-            notificationRepository.save(new UserNotification(
-                order.getUser(),
-                "Return Request Submitted #" + order.getOrderNumber(),
-                "Your return request for Order #" + order.getOrderNumber() + " has been received. Our concierge team is processing pickup.",
-                "ORDER",
-                "/account/orders/" + order.getId()
-            ));
-        }
-
-        MyOrderDetailDTO updatedDetail = mapToOrderDetail(order, customerId);
-
-        Map<String, Object> returnSummary = new HashMap<>();
-        returnSummary.put("id", rr.getId());
-        returnSummary.put("status", "REQUESTED");
-        returnSummary.put("reason", reason);
-        returnSummary.put("refundStatus", "PENDING");
-        returnSummary.put("requestedAt", rr.getRequestedAt());
-
-        ReturnOrderResponseDTO response = new ReturnOrderResponseDTO(
-            true,
-            "Your return request has been submitted successfully.",
-            order.getOrderNumber(),
-            "RETURN_REQUESTED",
-            updatedDetail,
-            returnSummary
-        );
-
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            try {
-                idempotencyService.saveRecord(idempotencyKey, customerId, "ORDER_RETURN", order.getOrderNumber(), objectMapper.writeValueAsString(response));
-            } catch (Exception ignored) {}
-        }
-
-        return response;
-    }
-
-    /**
      * Maps database Order entity into clean, non-stale MyOrderDetailDTO.
      */
-    private MyOrderDetailDTO mapToOrderDetail(Order order, Long customerId) {
+    public MyOrderDetailDTO mapToOrderDetail(Order order, Long customerId) {
         MyOrderDetailDTO dto = new MyOrderDetailDTO();
         dto.setOrderId(order.getOrderNumber());
         dto.setId(order.getId());
@@ -498,9 +359,10 @@ public class OrderLifecycleService {
         Optional<ReturnRequest> latestReturn = returnRequestRepository
             .findFirstByOrderIdAndCustomerIdOrderByCreatedAtDesc(order.getId(), customerId);
 
-        boolean canReturn = List.of("DELIVERED", "SHIPPED").contains(order.getStatus())
-            && within14Days
-            && latestReturn.isEmpty();
+        boolean hasExistingReturn = latestReturn.isPresent()
+            || (order.getReturnStatus() != null && !"NONE".equalsIgnoreCase(order.getReturnStatus()));
+        boolean canReturn = OrderStatusPolicy.returnIneligibilityReason(
+            order.getStatus(), orderDate, hasExistingReturn, LocalDateTime.now()) == null;
 
         String retStatus = latestReturn.map(ReturnRequest::getStatus).orElse(!"NONE".equals(order.getReturnStatus()) ? order.getReturnStatus() : null);
         String retReason = latestReturn.map(ReturnRequest::getReason).orElse(order.getReturnReason());

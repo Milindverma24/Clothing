@@ -60,6 +60,16 @@ public class User {
     @Column(name = "last_login_at")
     private LocalDateTime lastLoginAt;
 
+    // Marketing email consent. Order and account emails are transactional and always sent.
+    @Column(name = "pref_new_drops")
+    private Boolean prefNewDrops = false;
+
+    @Column(name = "pref_recommendations")
+    private Boolean prefRecommendations = false;
+
+    @Column(name = "pref_newsletter")
+    private Boolean prefNewsletter = false;
+
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<UserAuthProvider> authProviders = new ArrayList<>();
 
@@ -135,6 +145,15 @@ public class User {
 
     public LocalDateTime getLastLoginAt() { return lastLoginAt; }
     public void setLastLoginAt(LocalDateTime lastLoginAt) { this.lastLoginAt = lastLoginAt; }
+
+    public boolean isPrefNewDrops() { return Boolean.TRUE.equals(prefNewDrops); }
+    public void setPrefNewDrops(Boolean prefNewDrops) { this.prefNewDrops = prefNewDrops; }
+
+    public boolean isPrefRecommendations() { return Boolean.TRUE.equals(prefRecommendations); }
+    public void setPrefRecommendations(Boolean prefRecommendations) { this.prefRecommendations = prefRecommendations; }
+
+    public boolean isPrefNewsletter() { return Boolean.TRUE.equals(prefNewsletter); }
+    public void setPrefNewsletter(Boolean prefNewsletter) { this.prefNewsletter = prefNewsletter; }
 
     public List<UserAuthProvider> getAuthProviders() { return authProviders; }
     public void setAuthProviders(List<UserAuthProvider> authProviders) { this.authProviders = authProviders; }

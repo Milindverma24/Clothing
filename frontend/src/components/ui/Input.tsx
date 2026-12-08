@@ -19,14 +19,14 @@ export const Input: React.FC<InputProps> = ({
       {label && (
         <label
           htmlFor={inputId}
-          className="block text-xs font-semibold text-black uppercase tracking-wider mb-2"
+          className="block text-[13px] font-medium text-ink mb-1.5"
         >
           {label}
         </label>
       )}
       <input
         id={inputId}
-        className={`w-full bg-[#f4f4f4] text-black placeholder:text-[#8a8a8a] text-sm px-4 py-3 rounded-lg border border-transparent focus:border-black focus:bg-white focus:outline-none transition-colors duration-150 ${
+        className={`w-full bg-white text-ink placeholder:text-muted text-sm px-4 py-3 min-h-[44px] rounded-lg border border-line-strong hover:border-[#a8a6a1] focus:border-ink focus:outline-none focus:ring-1 focus:ring-ink transition-colors duration-150 ${
           error ? 'border-[#b42318] focus:border-[#b42318]' : ''
         } ${className}`}
         {...props}

@@ -20,6 +20,10 @@ public class UserDto {
     private List<String> authProviders;
     private LocalDateTime createdAt;
     private LocalDateTime lastLoginAt;
+    private Preferences preferences;
+
+    /** Marketing email consent; transactional order emails are not optional. */
+    public record Preferences(boolean newDrops, boolean recommendations, boolean newsletter) {}
 
     public UserDto() {}
 
@@ -43,6 +47,7 @@ public class UserDto {
         }
         dto.setCreatedAt(user.getCreatedAt());
         dto.setLastLoginAt(user.getLastLoginAt());
+        dto.setPreferences(new Preferences(user.isPrefNewDrops(), user.isPrefRecommendations(), user.isPrefNewsletter()));
         return dto;
     }
 
@@ -87,4 +92,7 @@ public class UserDto {
 
     public LocalDateTime getLastLoginAt() { return lastLoginAt; }
     public void setLastLoginAt(LocalDateTime lastLoginAt) { this.lastLoginAt = lastLoginAt; }
+
+    public Preferences getPreferences() { return preferences; }
+    public void setPreferences(Preferences preferences) { this.preferences = preferences; }
 }

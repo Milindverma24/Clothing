@@ -5,22 +5,47 @@ import type {
   CustomerReview,
   SecurityAuditLog,
   Order,
-  Product,
   AuthResponse,
 } from '../types';
 
-const API_BASE = 'http://localhost:8080/api';
+import type { SearchProductItem } from './searchApi';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api';
+
+/** Base URL of the API server itself (for browser redirects such as Google sign-in). */
+export const API_ORIGIN = API_BASE.replace(/\/api\/?$/, '');
 const TOKEN_KEY = 'clothing_auth_token';
+const LEGACY_TOKEN_KEY = 'clothing_token';
+
+function isTokenUsable(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    if (typeof payload?.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function getStoredToken(): string | null {
   try {
-    return (
+    const token =
       localStorage.getItem(TOKEN_KEY) ||
-      localStorage.getItem('clothing_token') ||
-      localStorage.getItem('token') ||
-      localStorage.getItem('accessToken') ||
-      null
-    );
+      localStorage.getItem(LEGACY_TOKEN_KEY) ||
+      null;
+    if (!token) return null;
+    if (!isTokenUsable(token)) {
+      removeStoredToken();
+      return null;
+    }
+    return token;
   } catch {
     return null;
   }
@@ -29,6 +54,7 @@ export function getStoredToken(): string | null {
 export function setStoredToken(token: string): void {
   try {
     localStorage.setItem(TOKEN_KEY, token);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
   } catch {
     // ignore
   }
@@ -37,6 +63,7 @@ export function setStoredToken(token: string): void {
 export function removeStoredToken(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
   } catch {
     // ignore
   }
@@ -62,6 +89,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 401 && token) {
+      removeStoredToken();
+    }
     const errorMsg = data?.message || `Request failed with status ${response.status}`;
     throw new Error(errorMsg);
   }
@@ -155,7 +185,8 @@ export async function updateProfileApi(payload: {
 
 export async function changePasswordApi(payload: {
   currentPassword?: string;
-  newPassword?: string;
+  newPassword: string;
+  confirmNewPassword: string;
 }): Promise<string> {
   return request<string>('/account/change-password', {
     method: 'POST',
@@ -211,8 +242,9 @@ export async function setDefaultShippingAddressApi(id: number): Promise<string> 
 }
 
 // WISHLIST API
-export async function getWishlistApi(): Promise<Product[]> {
-  return request<Product[]>('/account/wishlist');
+/** Saved pieces as live catalog cards. Their storefront id is `externalProductId ?? id`. */
+export async function getWishlistApi(): Promise<SearchProductItem[]> {
+  return request<SearchProductItem[]>('/account/wishlist');
 }
 
 export async function addToWishlistApi(productId: string | number): Promise<string> {
@@ -301,8 +333,43 @@ export async function requestOrderReturnApi(
 }
 
 // REVIEWS API
+/** Reviews come back with their product embedded; keep the fields the account page shows. */
+function normalizeReview(raw: any): CustomerReview {
+  const product = raw?.product || {};
+  const image = Array.isArray(product.images) && product.images.length > 0
+    ? (typeof product.images[0] === 'string' ? product.images[0] : product.images[0]?.imageUrl)
+    : undefined;
+  return {
+    id: raw.id,
+    productId: product.externalProductId ?? product.id ?? raw.productId,
+    productName: product.name ?? raw.productName ?? 'Product',
+    productSlug: product.slug,
+    productImage: image || (product.externalProductId ? `/images/${product.externalProductId}.jpg` : undefined),
+    rating: raw.rating,
+    title: raw.title,
+    comment: raw.comment,
+    verifiedPurchase: Boolean(raw.verifiedPurchase),
+    status: raw.status,
+    createdAt: raw.createdAt,
+  };
+}
+
 export async function getUserReviewsApi(): Promise<CustomerReview[]> {
-  return request<CustomerReview[]>('/account/reviews');
+  const data = await request<any[]>('/account/reviews');
+  return Array.isArray(data) ? data.map(normalizeReview) : [];
+}
+
+/** Catalog ids of pieces from received orders that are still waiting for a review. */
+export async function getPendingReviewsApi(): Promise<number[]> {
+  const data = await request<number[]>('/account/reviews/pending');
+  return Array.isArray(data) ? data : [];
+}
+
+export async function updatePreferencesApi(prefs: Partial<NonNullable<User['preferences']>>): Promise<User> {
+  return request<User>('/account/preferences', {
+    method: 'PATCH',
+    body: JSON.stringify(prefs),
+  });
 }
 
 export async function submitReviewApi(payload: {
@@ -311,10 +378,11 @@ export async function submitReviewApi(payload: {
   title: string;
   comment: string;
 }): Promise<CustomerReview> {
-  return request<CustomerReview>('/account/reviews', {
+  const data = await request<any>('/account/reviews', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
+  return normalizeReview(data);
 }
 
 // NOTIFICATIONS API
@@ -377,36 +445,7 @@ export async function getAllOrdersAdminApi(): Promise<Order[]> {
   return Array.isArray(data) ? data.map(normalizeOrder) : [];
 }
 
-export async function updateOrderStatusAdminApi(orderId: number | string, status: string): Promise<Order> {
-  const data = await request<Order>(`/admin/orders/${orderId}/status`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status }),
-  });
-  return normalizeOrder(data);
-}
-
-export async function updateOrderReturnStatusAdminApi(orderId: number | string, returnStatus: string): Promise<Order> {
-  const data = await request<Order>(`/admin/orders/${orderId}/return-status`, {
-    method: 'PATCH',
-    body: JSON.stringify({ returnStatus }),
-  });
-  return normalizeOrder(data);
-}
-
-export async function approveOrderReturnAdminApi(orderId: number | string): Promise<Order> {
-  const data = await request<Order>(`/admin/orders/${orderId}/return/approve`, {
-    method: 'POST',
-  });
-  return normalizeOrder(data);
-}
-
-export async function rejectOrderReturnAdminApi(orderId: number | string, reason?: string): Promise<Order> {
-  const data = await request<Order>(`/admin/orders/${orderId}/return/reject`, {
-    method: 'POST',
-    body: JSON.stringify({ reason }),
-  });
-  return normalizeOrder(data);
-}
+// Order status changes and return decisions live in services/adminOrderApi.ts.
 
 export async function getAdminCouponsApi(): Promise<any[]> {
   return request<any[]>('/admin/coupons');

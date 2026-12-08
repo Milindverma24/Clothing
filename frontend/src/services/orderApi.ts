@@ -87,13 +87,61 @@ export interface CancelOrderResponse {
   order?: MyOrderDetail;
 }
 
+/** Server-side outcome of a return submission. */
+export interface ReturnRequestSummary {
+  id?: number;
+  reference?: string;
+  status?: string; // PENDING_APPROVAL | APPROVED
+  outcome?: string | null; // CANCELLED | RETURN_APPROVED when approved
+  approvalMode?: 'AUTO' | 'ADMIN';
+  requiresAdminApproval?: boolean;
+  refundAmount?: number;
+  refundStatus?: string;
+  reason?: string;
+  requestedAt?: string;
+  resolvedAt?: string | null;
+}
+
 export interface ReturnOrderResponse {
   success: boolean;
   message: string;
   orderId: string;
   status: string;
-  returnRequest?: OrderReturn;
+  returnRequest?: ReturnRequestSummary;
   order?: MyOrderDetail;
+}
+
+/** An order offered in the AI concierge "Return Order" flow; eligibility is computed by the server. */
+export interface ReturnCandidate {
+  id: number;
+  orderNumber: string;
+  status: string;
+  orderDate?: string;
+  total: number;
+  items: Array<{ productId?: number; name?: string; imageUrl?: string; quantity?: number; size?: string }>;
+  returnEligible: boolean;
+  ineligibleReason?: string | null;
+  requiresAdminApproval: boolean;
+  returnStatus?: string | null;
+  returnReference?: string | null;
+}
+
+/**
+ * Orders the signed-in customer can return (plus ones with a return already in progress).
+ */
+export async function getReturnableOrders(): Promise<ReturnCandidate[]> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}/my/orders/returnable`, { headers: getAuthHeaders() });
+  } catch {
+    throw new Error('Unable to reach the store right now. Please check your connection.');
+  }
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('Please sign in to view your orders.');
+    throw new Error('We could not load your orders.');
+  }
+  const json = await res.json();
+  return json.data || [];
 }
 
 /**

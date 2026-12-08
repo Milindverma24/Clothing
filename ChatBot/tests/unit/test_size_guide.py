@@ -105,3 +105,44 @@ async def test_get_size_chart_tool_mock():
         res = await get_size_chart(gender="MEN", audience="ADULT", category="SHIRT", unit="IN")
         assert res.success is True
         assert res.data["name"] == "Men's Shirts & Tops Size Guide"
+
+
+def test_intent_size_guide_button_labels_and_emojis():
+    cases = [
+        ("👨 Men / Boys", "MEN", None, None),
+        ("👩 Women / Girls", "WOMEN", None, None),
+        ("SIZE_GENDER_MEN", "MEN", None, None),
+        ("SIZE_GENDER_WOMEN", "WOMEN", None, None),
+        ("Adult", None, "ADULT", None),
+        ("Kids", None, "KIDS", None),
+        ("Shirt / T-Shirt", None, None, "SHIRT"),
+        ("Trousers / Jeans", None, None, "TROUSER"),
+        ("Tops / Shirts", None, None, "TOP"),
+        ("Dresses", None, None, "DRESS"),
+        ("Jeans / Trousers", None, None, "JEANS"),
+        ("SIZE_CAT_TOP", None, None, "TOP"),
+        ("SIZE_CAT_DRESS", None, None, "DRESS"),
+        ("SIZE_CAT_JEANS", None, None, "JEANS"),
+        ("SIZE_CAT_SHIRT", None, None, "SHIRT"),
+        ("SIZE_CAT_TROUSER", None, None, "TROUSER"),
+        ("Change category", None, None, None),
+    ]
+    for phrase, exp_gender, exp_audience, exp_cat in cases:
+        res = intent_detector.detect(phrase)
+        assert res.intent == IntentType.SIZE_GUIDE, f"Failed intent for: {phrase}"
+        if exp_gender:
+            assert res.entities.get("size_gender") == exp_gender, f"Gender mismatch for {phrase}"
+        if exp_audience:
+            assert res.entities.get("size_audience") == exp_audience, f"Audience mismatch for {phrase}"
+        if exp_cat:
+            assert res.entities.get("size_category") == exp_cat, f"Category mismatch for {phrase}"
+
+
+def test_planner_product_context_yields_to_explicit_size_flow():
+    ctx = PageContext(page="PRODUCT_DETAIL", product_id=123)
+    plan = planner.plan(
+        intent=IntentType.SIZE_GUIDE,
+        entities={"size_gender": "MEN"},
+        context=ctx,
+    )
+    assert len(plan.steps) == 0

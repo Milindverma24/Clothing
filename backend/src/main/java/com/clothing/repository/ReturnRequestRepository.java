@@ -18,4 +18,12 @@ public interface ReturnRequestRepository extends JpaRepository<ReturnRequest, Lo
     List<ReturnRequest> findAllByCustomerIdOrderByCreatedAtDesc(Long customerId);
 
     boolean existsByOrderIdAndCustomerIdAndStatusIn(Long orderId, Long customerId, Collection<String> statuses);
+
+    /** One return request per order: any existing record blocks a new one. */
+    boolean existsByOrderId(Long orderId);
+
+    /** Batch load for list views (avoids one query per order). */
+    List<ReturnRequest> findAllByOrderIdInOrderByCreatedAtDesc(Collection<Long> orderIds);
+
+    List<ReturnRequest> findAllByOrderIdOrderByCreatedAtDesc(Long orderId);
 }

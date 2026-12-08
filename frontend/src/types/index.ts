@@ -183,7 +183,15 @@ export interface User {
   status: string;
   createdAt?: string;
   hasPassword?: boolean;
-  connectedProviders?: string[];
+  /** Linked sign-in providers, e.g. ['GOOGLE']. */
+  authProviders?: string[];
+  lastLoginAt?: string;
+  /** Marketing email consent; order emails are always sent. */
+  preferences?: {
+    newDrops: boolean;
+    recommendations: boolean;
+    newsletter: boolean;
+  };
 }
 
 export interface Address {
@@ -215,6 +223,7 @@ export interface CustomerReview {
   id: number;
   productId: number;
   productName: string;
+  productSlug?: string;
   productImage?: string;
   rating: number;
   title: string;

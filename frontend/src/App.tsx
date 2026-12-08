@@ -22,18 +22,18 @@ import { ForgotPasswordPage } from './pages/Auth/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/Auth/ResetPasswordPage';
 import { AdminDashboard } from './pages/Admin/AdminDashboard';
 import { AIChatWidget } from './components/AIChatWidget';
-import { AppSplashScreen } from './components/common/AppSplashScreen';
-import { Check } from 'lucide-react';
 
 const ToastNotification: React.FC = () => {
   const { toastMessage } = useShop();
 
-  if (!toastMessage) return null;
-
+  // Always mounted so screen readers announce each new message.
   return (
-    <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[100] max-w-[90vw] sm:max-w-md bg-black text-white px-5 py-3 rounded-full text-xs font-semibold shadow-2xl flex items-center gap-2.5 animate-in fade-in slide-in-from-top-4 duration-200 border border-neutral-800 pointer-events-none">
-      <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-      <span className="truncate">{toastMessage}</span>
+    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-24 z-[100] flex justify-center px-4 sm:bottom-6">
+      {toastMessage && (
+        <div className="max-w-md rounded-full bg-ink px-5 py-3 text-sm text-white shadow-[0_12px_32px_-12px_rgba(0,0,0,0.45)] motion-safe:animate-[fade-up_200ms_ease-out]">
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 };
@@ -43,8 +43,7 @@ const AppLayout: React.FC = () => {
   const isAdmin = location.pathname.startsWith('/admin');
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-white text-black font-sans antialiased">
-      <AppSplashScreen />
+    <div className="flex min-h-screen flex-col justify-between bg-white text-ink antialiased">
       {!isAdmin && <Navbar />}
 
       <div className="flex-1">

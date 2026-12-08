@@ -4,6 +4,7 @@ import com.clothing.dto.*;
 import com.clothing.exception.ResourceNotFoundException;
 import com.clothing.security.UserPrincipal;
 import com.clothing.service.OrderLifecycleService;
+import com.clothing.service.ReturnWorkflowService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,9 @@ public class MyOrderControllerTest {
 
     @Mock
     private OrderLifecycleService orderLifecycleService;
+
+    @Mock
+    private ReturnWorkflowService returnWorkflowService;
 
     @InjectMocks
     private MyOrderController controller;
@@ -149,7 +153,8 @@ public class MyOrderControllerTest {
         returnRes.setStatus("RETURN_REQUESTED");
         returnRes.setReturnRequest(java.util.Map.of("status", "REQUESTED"));
 
-        when(orderLifecycleService.returnOrder(eq(101L), eq("ORD-10294"), any(), any()))
+        when(returnWorkflowService.submitReturn(eq(101L), eq("ORD-10294"), eq("Product does not fit"), any(),
+                eq(ReturnWorkflowService.SOURCE_AI_CONCIERGE), eq("idemp-return-123")))
             .thenReturn(returnRes);
 
         ReturnOrderRequestDTO req = new ReturnOrderRequestDTO();
@@ -161,6 +166,22 @@ public class MyOrderControllerTest {
         assertNotNull(response.getBody());
         assertTrue(response.getBody().isSuccess());
         assertEquals("RETURN_REQUESTED", response.getBody().getData().getStatus());
+    }
+
+    @Test
+    @DisplayName("GET /api/my/orders/returnable: Lists the caller's return candidates; 401 without a principal")
+    void testGetReturnableOrders() {
+        ReturnCandidateDTO candidate = new ReturnCandidateDTO(1L, "ORD-10294", "SHIPPED", LocalDateTime.now(),
+            new BigDecimal("1399.00"), List.of(), true, null, false, null, null);
+        when(returnWorkflowService.getReturnCandidates(101L)).thenReturn(List.of(candidate));
+
+        ResponseEntity<ApiResponse<List<ReturnCandidateDTO>>> response = controller.getReturnableOrders(customerA);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(1, response.getBody().getData().size());
+        assertEquals("ORD-10294", response.getBody().getData().get(0).orderNumber());
+
+        assertEquals(HttpStatus.UNAUTHORIZED, controller.getReturnableOrders(null).getStatusCode());
+        verify(returnWorkflowService, times(1)).getReturnCandidates(anyLong());
     }
 
     @Test

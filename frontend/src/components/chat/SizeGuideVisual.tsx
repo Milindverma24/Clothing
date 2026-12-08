@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Ruler, Sparkles, Info } from 'lucide-react';
+import { Ruler, Sparkles, Info, X } from 'lucide-react';
 
 export interface SizeChartEntry {
   size: string;
@@ -396,9 +396,10 @@ export const SizeGuideVisual: React.FC<SizeGuideVisualProps> = ({
             <button
               type="button"
               onClick={() => setShowFindMySize(false)}
-              className="text-[11px] text-neutral-500 hover:text-black cursor-pointer"
+              className="text-[11px] text-neutral-500 hover:text-black cursor-pointer inline-flex items-center gap-1"
             >
-              ✕ Close
+              <X className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+              Close
             </button>
           </div>
 

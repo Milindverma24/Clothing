@@ -187,7 +187,12 @@ class Planner:
             elif entities.get("find_my_size"):
                 # Customer requested to find their size: prompt for measurements
                 return AgentPlan(intent=intent, steps=[])
-            elif product_id and not entities.get("switch_gender"):
+            elif (
+                product_id
+                and not entities.get("switch_gender")
+                and not entities.get("change_category")
+                and not (gender or audience or category)
+            ):
                 steps.append(ExecutionPlanStep(
                     step_id=1,
                     tool_name="get_product_size_chart",

@@ -1,14 +1,21 @@
 package com.clothing.controller;
 
+import com.clothing.dto.AdminOrderDTO;
+import com.clothing.dto.AdminOrderPageDTO;
 import com.clothing.dto.ApiResponse;
+import com.clothing.dto.ReturnDecisionRequest;
+import com.clothing.dto.UpdateOrderStatusRequest;
 import com.clothing.entity.Order;
+import com.clothing.security.UserPrincipal;
+import com.clothing.service.AdminOrderService;
 import com.clothing.service.CustomerOrderService;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/orders")
@@ -16,62 +23,70 @@ import java.util.Map;
 public class AdminOrderController {
 
     private final CustomerOrderService orderService;
+    private final AdminOrderService adminOrderService;
 
-    public AdminOrderController(CustomerOrderService orderService) {
+    public AdminOrderController(CustomerOrderService orderService, AdminOrderService adminOrderService) {
         this.orderService = orderService;
+        this.adminOrderService = adminOrderService;
     }
 
+    /** Full, unpaginated list. Kept for the dashboard overview and customer views. */
     @GetMapping
     public ResponseEntity<ApiResponse<List<Order>>> getAllOrders() {
-        List<Order> orders = orderService.getAllOrders();
-        return ResponseEntity.ok(ApiResponse.ok(orders));
+        return ResponseEntity.ok(ApiResponse.ok(orderService.getAllOrders()));
+    }
+
+    /**
+     * Server-side search, status filtering and pagination for the Orders page.
+     * GET /api/admin/orders/search?q=ORD-12&status=SHIPPED,OUT_FOR_DELIVERY&page=0&size=20
+     */
+    @GetMapping("/search")
+    public ResponseEntity<ApiResponse<AdminOrderPageDTO>> searchOrders(
+        @RequestParam(required = false) String q,
+        @RequestParam(required = false) List<String> status,
+        @RequestParam(defaultValue = "0") int page,
+        @RequestParam(defaultValue = "20") int size
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(adminOrderService.search(q, status, page, size)));
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ApiResponse<Order>> getOrderDetails(@PathVariable String id) {
-        Order order = orderService.findOrderByIdOrReference(id);
-        return ResponseEntity.ok(ApiResponse.ok(order));
+    public ResponseEntity<ApiResponse<AdminOrderDTO>> getOrderDetails(@PathVariable String id) {
+        return ResponseEntity.ok(ApiResponse.ok(adminOrderService.getOrder(id)));
     }
 
+    /** Fulfillment status change; only valid transitions are accepted (409 otherwise). */
     @PatchMapping("/{id}/status")
-    public ResponseEntity<ApiResponse<Order>> updateOrderStatus(
+    public ResponseEntity<ApiResponse<AdminOrderDTO>> updateOrderStatus(
         @PathVariable String id,
-        @RequestBody Map<String, String> body
+        @Valid @RequestBody UpdateOrderStatusRequest body,
+        @AuthenticationPrincipal UserPrincipal principal
     ) {
-        String status = body.get("status");
-        if (status == null || status.isBlank()) {
-            return ResponseEntity.badRequest().body(ApiResponse.error("Status is required"));
-        }
-        Order order = orderService.updateOrderStatus(id, status);
-        return ResponseEntity.ok(ApiResponse.ok(order, "Order status updated to " + order.getStatus()));
-    }
-
-    @PatchMapping("/{id}/return-status")
-    public ResponseEntity<ApiResponse<Order>> updateOrderReturnStatus(
-        @PathVariable String id,
-        @RequestBody Map<String, String> body
-    ) {
-        String returnStatus = body.get("returnStatus");
-        if (returnStatus == null || returnStatus.isBlank()) {
-            return ResponseEntity.badRequest().body(ApiResponse.error("returnStatus is required"));
-        }
-        Order order = orderService.updateOrderReturnStatus(id, returnStatus);
-        return ResponseEntity.ok(ApiResponse.ok(order, "Return status updated to " + order.getReturnStatus()));
+        AdminOrderDTO order = adminOrderService.updateStatus(id, body.status(), adminId(principal));
+        return ResponseEntity.ok(ApiResponse.ok(order, "Order status updated to " + order.status()));
     }
 
     @PostMapping("/{id}/return/approve")
-    public ResponseEntity<ApiResponse<Order>> approveOrderReturn(@PathVariable String id) {
-        Order order = orderService.adminApproveReturn(id);
-        return ResponseEntity.ok(ApiResponse.ok(order, "Return and refund request approved successfully"));
+    public ResponseEntity<ApiResponse<AdminOrderDTO>> approveOrderReturn(
+        @PathVariable String id,
+        @Valid @RequestBody(required = false) ReturnDecisionRequest body,
+        @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AdminOrderDTO order = adminOrderService.approveReturn(id, adminId(principal), body != null ? body.note() : null);
+        return ResponseEntity.ok(ApiResponse.ok(order, "Return approved"));
     }
 
     @PostMapping("/{id}/return/reject")
-    public ResponseEntity<ApiResponse<Order>> rejectOrderReturn(
+    public ResponseEntity<ApiResponse<AdminOrderDTO>> rejectOrderReturn(
         @PathVariable String id,
-        @RequestBody(required = false) Map<String, String> body
+        @Valid @RequestBody(required = false) ReturnDecisionRequest body,
+        @AuthenticationPrincipal UserPrincipal principal
     ) {
-        String reason = body != null ? body.get("reason") : null;
-        Order order = orderService.adminRejectReturn(id, reason);
-        return ResponseEntity.ok(ApiResponse.ok(order, "Return request rejected"));
+        AdminOrderDTO order = adminOrderService.rejectReturn(id, adminId(principal), body != null ? body.note() : null);
+        return ResponseEntity.ok(ApiResponse.ok(order, "Return rejected"));
+    }
+
+    private static Long adminId(UserPrincipal principal) {
+        return principal != null ? principal.getId() : null;
     }
 }

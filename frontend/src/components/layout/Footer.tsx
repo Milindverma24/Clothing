@@ -1,146 +1,85 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 
+const askNova = (message?: string) => () =>
+  window.dispatchEvent(new CustomEvent('open-nova-assistant', { detail: { message } }));
+
+const linkClass = 'link-underline text-sm text-body hover:text-ink';
+
+const YEAR = new Date().getFullYear();
+
 export const Footer: React.FC = () => {
   return (
-    <footer className="bg-black text-white pt-16 pb-12 border-t border-[#1a1a1a]">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-10 pb-16 border-b border-[#2a2a2a]">
-          {/* Brand Manifesto */}
-          <div className="md:col-span-2">
-            <div className="flex items-center gap-2.5 mb-4">
-              <img src="/shirt.png" alt="Nova Logo" className="w-7 h-7 object-contain invert" />
+    <footer className="mt-24 border-t border-line bg-paper">
+      <div className="mx-auto max-w-[1440px] px-4 pb-10 pt-16 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-12 md:grid-cols-12">
+          <div className="col-span-2 md:col-span-5">
+            <Link to="/" className="inline-flex items-center gap-2" aria-label="Nova home">
+              <img src="/shirt.png" alt="" className="h-6 w-6 object-contain" />
               <img
-                src="/nova-calligraphy-white.png"
-                srcSet="/nova-calligraphy-white.png 1x, /nova-calligraphy-white@2x.png 2x"
+                src="/nova-calligraphy.png"
+                srcSet="/nova-calligraphy.png 1x, /nova-calligraphy@2x.png 2x"
                 alt="Nova"
-                className="h-8 w-auto object-contain"
+                className="h-7 w-auto object-contain"
               />
-            </div>
-            <p className="text-[#afafaf] text-sm max-w-sm leading-relaxed mb-6">
-              Modern clothing for everyday movement. Designed around restraint,
-              monochrome discipline, and premium materials.
+            </Link>
+            <p className="mt-5 max-w-sm font-display text-[28px] leading-[1.1] text-ink">
+              Clothes, shoes and the small things that finish an outfit.
             </p>
-            <div className="flex items-center gap-3">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-white"></span>
-              <span className="text-xs text-[#8a8a8a] tracking-wider uppercase font-medium">
-                Designed & Engineered in 2026
-              </span>
-            </div>
-          </div>
-
-          {/* Shop */}
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
-              Shop
-            </h4>
-            <ul className="space-y-3 text-sm text-[#afafaf]">
-              <li>
-                <Link to="/shop/men" className="hover:text-white transition-colors">
-                  Men's Collection
-                </Link>
-              </li>
-              <li>
-                <Link to="/shop/women" className="hover:text-white transition-colors">
-                  Women's Collection
-                </Link>
-              </li>
-              <li>
-                <Link to="/collections/new-arrivals" className="hover:text-white transition-colors">
-                  New Arrivals
-                </Link>
-              </li>
-              <li>
-                <Link to="/collections" className="hover:text-white transition-colors">
-                  All Collections
-                </Link>
-              </li>
-              <li>
-                <Link to="/shop/sale" className="hover:text-white transition-colors">
-                  Sale & Offers
-                </Link>
-              </li>
+            <ul className="mt-6 space-y-1.5 text-sm text-body">
+              <li>Free delivery on orders over ₹1,499</li>
+              <li>Returns within 14 days of delivery</li>
             </ul>
           </div>
 
-          {/* Help & Support */}
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
-              Help
-            </h4>
-            <ul className="space-y-3 text-sm text-[#afafaf]">
-              <li>
-                <Link to="/account/orders" className="hover:text-white transition-colors">
-                  Track Order
-                </Link>
-              </li>
-              <li>
-                <a href="#shipping" className="hover:text-white transition-colors">
-                  Shipping & Delivery
-                </a>
-              </li>
-              <li>
-                <a href="#returns" className="hover:text-white transition-colors">
-                  Returns & Exchanges
-                </a>
-              </li>
-              <li>
-                <a href="#size-guide" className="hover:text-white transition-colors">
-                  Size Guide
-                </a>
-              </li>
-              <li>
-                <a href="#contact" className="hover:text-white transition-colors">
-                  Contact Support
-                </a>
-              </li>
+          <nav className="md:col-span-2 md:col-start-7" aria-label="Shop">
+            <h2 className="text-sm font-medium text-ink">Shop</h2>
+            <ul className="mt-4 space-y-3">
+              <li><Link to="/shop/men" className={linkClass}>Men</Link></li>
+              <li><Link to="/shop/women" className={linkClass}>Women</Link></li>
+              <li><Link to="/collections/new-arrivals" className={linkClass}>New in</Link></li>
+              <li><Link to="/collections" className={linkClass}>Collections</Link></li>
+              <li><Link to="/shop/sale" className={linkClass}>Sale</Link></li>
             </ul>
-          </div>
+          </nav>
 
-          {/* Company */}
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-white mb-4">
-              Company
-            </h4>
-            <ul className="space-y-3 text-sm text-[#afafaf]">
+          <nav className="md:col-span-2" aria-label="Help">
+            <h2 className="text-sm font-medium text-ink">Help</h2>
+            <ul className="mt-4 space-y-3">
+              <li><Link to="/account/orders" className={linkClass}>Track an order</Link></li>
+              <li><Link to="/account/orders" className={linkClass}>Start a return</Link></li>
               <li>
-                <a href="#about" className="hover:text-white transition-colors">
-                  About Us
-                </a>
+                <button type="button" onClick={askNova('Size guide')} className={linkClass}>
+                  Size guide
+                </button>
               </li>
               <li>
-                <a href="#sustainability" className="hover:text-white transition-colors">
-                  Sustainability
-                </a>
+                <button type="button" onClick={askNova('What is your shipping and delivery policy?')} className={linkClass}>
+                  Delivery
+                </button>
               </li>
               <li>
-                <a href="#careers" className="hover:text-white transition-colors">
-                  Careers
-                </a>
-              </li>
-              <li>
-                <Link to="/admin" className="hover:text-white transition-colors font-medium">
-                  Admin Portal
-                </Link>
+                <button type="button" onClick={askNova()} className={linkClass}>
+                  Ask Nova
+                </button>
               </li>
             </ul>
-          </div>
+          </nav>
+
+          <nav className="md:col-span-2" aria-label="Your account">
+            <h2 className="text-sm font-medium text-ink">Account</h2>
+            <ul className="mt-4 space-y-3">
+              <li><Link to="/account" className={linkClass}>My account</Link></li>
+              <li><Link to="/wishlist" className={linkClass}>Wishlist</Link></li>
+              <li><Link to="/account/addresses" className={linkClass}>Addresses</Link></li>
+              <li><Link to="/account/settings" className={linkClass}>Email preferences</Link></li>
+            </ul>
+          </nav>
         </div>
 
-        {/* Bottom bar */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#8a8a8a]">
-          <p>© 2026 NOVA. All rights reserved.</p>
-          <div className="flex gap-6">
-            <a href="#privacy" className="hover:text-white transition-colors">
-              Privacy Policy
-            </a>
-            <a href="#terms" className="hover:text-white transition-colors">
-              Terms of Service
-            </a>
-            <a href="#cookies" className="hover:text-white transition-colors">
-              Cookie Preferences
-            </a>
-          </div>
+        <div className="mt-16 flex flex-col gap-3 border-t border-line pt-6 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
+          <p>© {YEAR} Nova</p>
+          <p>Product images from the Fashion Product Images dataset, used for demonstration.</p>
         </div>
       </div>
     </footer>
