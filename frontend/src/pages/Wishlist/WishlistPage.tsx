@@ -106,6 +106,8 @@ const WishlistItem: React.FC<{ product: Product }> = ({ product }) => {
           to={href}
           tabIndex={-1}
           aria-hidden="true"
+          // Hidden duplicate of the name link: a click must not move focus onto it.
+          onMouseDown={(e) => e.preventDefault()}
           className="block aspect-[4/5] overflow-hidden rounded-2xl bg-paper"
         >
           <img src={product.images[0]} alt="" loading="lazy" className="product-photo h-full w-full object-cover" />

@@ -149,6 +149,8 @@ export const CartDrawer: React.FC = () => {
                     className="block w-20 shrink-0 overflow-hidden rounded-xl bg-paper"
                     tabIndex={-1}
                     aria-hidden="true"
+                    // Hidden duplicate of the name link: a click must not move focus onto it.
+                    onMouseDown={(e) => e.preventDefault()}
                   >
                     <img
                       src={item.product.images[0] || '/images/hero-campaign.jpg'}

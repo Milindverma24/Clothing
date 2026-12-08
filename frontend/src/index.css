@@ -192,48 +192,86 @@
 }
 
 /* ---------------------------------------------------------------------------------------------
-   Home hero: depth and entrance.
+   Home hero: a moving 3D wall of campaign photography.
    --px / --py follow the mouse (-1..1) and --sp follows scroll (0..1); HeroCarousel sets them.
-   The photo is the deepest plane and the copy floats 70px in front, so tilting the scene moves
-   them against each other. Scrolling tips the whole frame back into a rounded card.
+   Rows drift continuously (alternate rows the other way); the whole wall is tilted in 3D and
+   leans with the mouse. Photos keep their own proportions, so nothing is zoomed or cropped.
    --------------------------------------------------------------------------------------------- */
-.hero-stage {
-  perspective: 1600px;
-  perspective-origin: 50% 50%;
+.hero-wall-stage {
+  perspective: 1500px;
+  perspective-origin: 50% 40%;
+  overflow: hidden;
 }
-.hero-3d {
-  transform-style: preserve-3d;
-}
-.hero-frame {
-  transform: translate3d(0, calc(var(--sp, 0) * 5%), 0) scale(calc(1 - var(--sp, 0) * 0.08))
-    rotateX(calc(var(--sp, 0) * 6deg - var(--py, 0) * 1.6deg)) rotateY(calc(var(--px, 0) * 2.4deg));
+.hero-wall {
+  --row-h: clamp(150px, 27vh, 270px);
+  position: absolute;
+  left: -14%;
+  right: -14%;
+  top: -24%;
+  bottom: -24%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  transform-origin: 50% 50%;
+  transform: rotateX(calc(18deg - var(--py, 0) * 3deg + var(--sp, 0) * 10deg))
+    rotateY(calc(var(--px, 0) * 6deg)) rotateZ(-6deg)
+    translate3d(0, calc(var(--sp, 0) * -6%), 0);
   will-change: transform;
 }
-/* Slightly oversized so tilting never shows the frame's edges. */
-.hero-clip {
-  position: absolute;
-  inset: -1.5%;
-  overflow: hidden;
-  border-radius: calc(var(--sp, 0) * 36px);
+.hero-row {
+  height: var(--row-h);
 }
-.hero-photo-depth {
-  transform: translate3d(calc(var(--px, 0) * -14px), calc(var(--py, 0) * -9px + var(--sp, 0) * 48px), 0) scale(1.06);
+.hero-tile {
+  height: 100%;
 }
-/* translateZ(70px) magnifies by 1600/1530 at this perspective; the scale undoes that at rest. */
-.hero-copy-depth {
-  transform: translate3d(calc(var(--px, 0) * 12px), calc(var(--py, 0) * 8px), 70px) scale(0.9563);
-  opacity: calc(1 - var(--sp, 0) * 1.5);
+.hero-row-track {
+  display: flex;
+  width: max-content;
+  height: 100%;
+  animation: hero-row 75s linear infinite;
+  will-change: transform;
+}
+.hero-row:nth-child(even) .hero-row-track {
+  animation-direction: reverse;
+}
+.is-wall-paused .hero-row-track {
+  animation-play-state: paused;
+}
+.hero-card-stage {
+  perspective: 1200px;
+}
+.hero-card {
+  transform: rotateX(calc(var(--py, 0) * -5deg)) rotateY(calc(var(--px, 0) * 7deg));
+  box-shadow:
+    0 40px 80px -30px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  will-change: transform;
+}
+/* Light glancing across the glass, following the mouse. */
+.hero-card-sheen {
+  background: radial-gradient(
+    120% 80% at calc(30% + var(--px, 0) * 40%) calc(0% + var(--py, 0) * 30%),
+    rgba(255, 255, 255, 0.12),
+    rgba(255, 255, 255, 0) 60%
+  );
+}
+.hero-card-in {
+  animation: hero-card-in 1300ms cubic-bezier(0.16, 1, 0.3, 1) 250ms backwards;
+}
+@keyframes hero-card-in {
+  from { opacity: 0; transform: translate3d(0, 50px, -120px) rotateX(14deg); }
+  to { opacity: 1; transform: rotateX(calc(var(--py, 0) * -5deg)) rotateY(calc(var(--px, 0) * 7deg)); }
+}
+.hero-copy-fade {
+  opacity: calc(1 - var(--sp, 0) * 1.3);
+  transform: translate3d(0, calc(var(--sp, 0) * -50px), 0);
 }
 
-/* Entrance (first visit of a session): the photo flies forward and opens out to full bleed. */
-.hero-intro .hero-frame-wrap {
-  animation: hero-frame-in 1700ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-.hero-intro .hero-clip {
-  animation: hero-clip-in 1500ms cubic-bezier(0.65, 0, 0.35, 1) backwards;
-}
-.hero-intro .hero-zoom {
-  animation: hero-zoom-in 2400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+/* Entrance (first visit of a session): rows rise into place one after another. */
+.hero-intro .hero-row {
+  animation: hero-row-in 1500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 120ms);
 }
 .hero-anim-word {
   animation: hero-word 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -246,25 +284,14 @@
 .hero-anim-rise {
   animation: hero-rise 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-/* Hold everything at its first frame until the first photo has loaded. */
-.hero-waiting .hero-frame-wrap,
-.hero-waiting .hero-clip,
-.hero-waiting .hero-zoom,
-.hero-waiting [data-hero-anim] {
-  animation-play-state: paused;
-}
 
-@keyframes hero-frame-in {
-  from { transform: translate3d(0, 6%, -360px) rotateX(10deg); }
-  to { transform: none; }
+@keyframes hero-row {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
 }
-@keyframes hero-clip-in {
-  from { clip-path: inset(16% 24% 16% 24% round 32px); }
-  to { clip-path: inset(0 0 0 0 round 0px); }
-}
-@keyframes hero-zoom-in {
-  from { transform: scale(1.32); }
-  to { transform: none; }
+@keyframes hero-row-in {
+  from { opacity: 0; transform: translate3d(0, 120px, 0); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes hero-word {
   from { opacity: 0; transform: perspective(700px) translate3d(0, 108%, 0) rotateX(-80deg); }
@@ -293,9 +320,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero-frame,
-  .hero-photo-depth,
-  .hero-copy-depth {
+  .hero-row-track {
+    animation: none;
+  }
+  .hero-wall {
+    transform: rotateX(18deg) rotateZ(-6deg);
+  }
+  .hero-copy-fade {
     transform: none;
     opacity: 1;
   }

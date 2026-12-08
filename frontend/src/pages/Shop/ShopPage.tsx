@@ -205,6 +205,7 @@ export const ShopPage: React.FC = () => {
         <label className="relative inline-flex min-h-11 items-center gap-2 text-sm">
           <span className="hidden text-muted sm:inline">Sort by</span>
           <select
+            name="sort"
             value={sort}
             onChange={(e) => setParam('sort', e.target.value === 'recommended' ? '' : e.target.value)}
             className="cursor-pointer appearance-none bg-transparent py-2 pr-6 text-sm text-ink focus:outline-none"

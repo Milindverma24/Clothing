@@ -44,11 +44,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, priority = fa
   return (
     <article className="group flex flex-col">
       <div className="relative">
+        {/* Duplicate of the name link for mouse users: hidden from assistive tech, so a click must not focus it. */}
         <Link
           to={href}
           className="relative block aspect-4/5 overflow-hidden rounded-2xl bg-paper"
           tabIndex={-1}
           aria-hidden="true"
+          onMouseDown={(e) => e.preventDefault()}
         >
           <img
             src={image}
