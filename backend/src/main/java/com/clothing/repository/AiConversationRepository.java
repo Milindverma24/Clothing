@@ -15,7 +15,13 @@ import java.util.Optional;
 @Repository
 public interface AiConversationRepository extends JpaRepository<AiConversation, Long> {
 
-    Optional<AiConversation> findBySessionId(String sessionId);
+    Optional<AiConversation> findFirstByUserIdAndStatusOrderByLastActivityAtDesc(Long userId, String status);
+
+    Optional<AiConversation> findFirstByUserIdOrderByLastActivityAtDesc(Long userId);
+
+    Optional<AiConversation> findFirstBySessionIdAndUserIdIsNullAndStatusOrderByLastActivityAtDesc(String sessionId, String status);
+
+    Optional<AiConversation> findFirstBySessionIdAndUserIdIsNullOrderByLastActivityAtDesc(String sessionId);
 
     List<AiConversation> findByUserIdOrderByLastActivityAtDesc(Long userId);
 

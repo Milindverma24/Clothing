@@ -1,144 +1,224 @@
-from typing import List, Dict, Any, Optional
-from app.schemas.chat import SourceCitation
-from app.core.logging import logger
+"""Knowledge base retrieval for policy and help questions.
 
-# Authoritative pre-seeded store policies as required by AGENTS.md (Section 38)
-DEFAULT_POLICY_DOCS = [
-    {
-        "title": "Returns & Refunds Policy",
-        "document_name": "returns-refunds-exchanges.pdf",
-        "page_number": 3,
-        "keywords": ["return", "refund", "exchange", "money back", "return policy", "window"],
-        "content": (
-            "We offer a 7-day hassle-free return and exchange policy from the date of delivery. "
-            "Items must be unused, unwashed, and in their original packaging with tags intact. "
-            "Refunds are credited to the original payment method within 5–7 business days after warehouse inspection."
-        )
-    },
-    {
-        "title": "Shipping & Delivery Policy",
-        "document_name": "shipping-delivery.pdf",
-        "page_number": 1,
-        "keywords": ["shipping", "delivery", "track", "courier", "charges", "timeline", "bhopal", "delhi", "mumbai"],
-        "content": (
-            "Standard shipping takes 3–5 business days across major metro cities, and 5–7 days for all other regions. "
-            "Free standard shipping is automatically applied on all orders exceeding ₹999. "
-            "Express next-day delivery is available in select tier-1 cities."
-        )
-    },
-    {
-        "title": "Order Cancellation Policy",
-        "document_name": "orders.pdf",
-        "page_number": 2,
-        "keywords": ["cancel", "cancellation", "abort order", "stop delivery"],
-        "content": (
-            "Orders can be cancelled at any time while in 'PENDING', 'CONFIRMED', or 'PROCESSING' state before warehouse dispatch. "
-            "Once an order is marked as 'SHIPPED', automated cancellation is no longer possible; customers may initiate a free return once delivered."
-        )
-    },
-    {
-        "title": "Size & Fit Guide",
-        "document_name": "size-guide.pdf",
-        "page_number": 4,
-        "keywords": ["size", "fit", "small", "medium", "large", "chest", "waist", "measurements"],
-        "content": (
-            "Our tops and shirts follow standard regular fit unless designated as 'Boxy' or 'Oversized'. "
-            "Size S corresponds to 38-inch chest, Size M to 40-inch chest, Size L to 42-inch chest, and Size XL to 44-inch chest. "
-            "If between sizes, we recommend sizing up for casual apparel."
-        )
-    },
-    {
-        "title": "Payment Methods & Security",
-        "document_name": "payments.pdf",
-        "page_number": 1,
-        "keywords": ["payment", "card", "upi", "cod", "cash on delivery", "net banking"],
-        "content": (
-            "We support all major payment options: UPI (Google Pay, PhonePe, Paytm), Credit & Debit cards (Visa, Mastercard, RuPay), "
-            "Net Banking, and Cash on Delivery (COD) for eligible pin codes up to ₹5,000."
-        )
-    },
-    {
-        "title": "Customer Care & Human Escalation",
-        "document_name": "customer-support.pdf",
-        "page_number": 1,
-        "keywords": ["human", "support", "agent", "executive", "representative", "contact", "email", "phone", "help"],
-        "content": (
-            "Our customer concierge team is available Monday to Saturday, 9:00 AM to 8:00 PM IST. "
-            "You can contact us via email at support@nova.com or call +91 98112 34567. "
-            "You can also ask to 'talk to a human' directly in this chat widget for instant escalation."
-        )
-    },
-    {
-        "title": "Brand & Store Catalog",
-        "document_name": "about-brand.pdf",
-        "page_number": 1,
-        "keywords": ["brand", "store", "about", "what do you sell", "catalog", "clothing", "collection", "apparel"],
-        "content": (
-            "Nova is a modern apparel brand crafting minimalist, functional movement wear for everyday life. "
-            "Our catalog features premium 100% combed cotton t-shirts, classic oxford and casual shirts, 380 GSM heavyweight boxy hoodies, "
-            "relaxed trousers, and everyday comfort footwear for men and unisex wear."
-        )
-    },
-    {
-        "title": "Fabric & Garment Care",
-        "document_name": "fabric-care.pdf",
-        "page_number": 1,
-        "keywords": ["fabric", "material", "wash", "care", "cotton", "iron", "shrink", "quality"],
-        "content": (
-            "Our garments use premium breathable long-staple cotton and pre-shrunk fleece fabrics. "
-            "For longevity: Machine wash cold (below 30°C) with similar colors, turn inside out, and dry in shade. "
-            "Do not iron directly over graphics or embroidery."
-        )
-    },
-    {
-        "title": "Coupons, Offers & Discounts",
-        "document_name": "coupons-offers.pdf",
-        "page_number": 1,
-        "keywords": ["coupon", "discount", "offer", "promo", "voucher", "deal", "code", "welcome"],
-        "content": (
-            "New customers enjoy 10% off their first order with coupon code 'WELCOME10' at checkout. "
-            "Free shipping is automatically applied on all orders exceeding ₹999 across India."
-        )
-    }
-]
+Answers come only from the documents the admin uploaded to the Knowledge Base in the admin
+dashboard (indexed by the Spring Boot backend). Nothing about shipping, returns, payments or
+prices is written here: if the documents do not cover a question, the assistant says so and the
+question appears under "Unanswered Qs" for the team to follow up.
+
+The backend returns overlapping text windows. From those we keep whole sentences that contain the
+question's key words, so the reply quotes the document rather than a random slice of it.
+"""
+import re
+from typing import List, Dict, Any, Tuple
+
+import httpx
+
+from app.core.config import settings
+from app.core.logging import logger
+from app.schemas.chat import SourceCitation
+
+# Share of the question's key words a sentence must cover before we answer from it.
+MIN_COVERAGE = 0.6
+MAX_SENTENCES = 3
+
+STOPWORDS = {
+    "a", "an", "the", "and", "or", "but", "if", "of", "to", "in", "on", "at", "for", "from", "by", "with",
+    "about", "as", "into", "is", "are", "was", "were", "be", "been", "being", "am", "do", "does", "did",
+    "doing", "have", "has", "had", "can", "could", "will", "would", "shall", "should", "may", "might",
+    "must", "i", "me", "my", "we", "our", "you", "your", "it", "its", "they", "them", "their", "this",
+    "that", "these", "those", "what", "which", "who", "whom", "when", "where", "why", "how", "there",
+    "here", "any", "some", "all", "much", "many", "long", "take", "takes", "get", "gets", "got", "tell",
+    "know", "want", "need", "please", "hi", "hello", "hey", "thanks", "thank", "nova", "store", "shop",
+    "policy", "policies", "info", "information", "details", "like", "also", "just", "still", "yet", "not",
+    "no", "yes", "so", "than", "then", "too", "very", "via", "per", "us", "one", "item", "items", "product",
+    "products", "order", "orders",
+}
+
+# Words customers use interchangeably with the documents' wording.
+SYNONYMS = {
+    "deliver": {"ship", "dispatch", "courier"},
+    "ship": {"deliver", "dispatch", "courier"},
+    "return": {"refund", "exchange"},
+    "refund": {"return"},
+    "exchange": {"return"},
+    "cod": {"cash"},
+    "cash": {"cod"},
+    "contact": {"support", "email", "phone"},
+    "support": {"contact", "email", "phone"},
+    "cancel": {"cancellation"},
+    "cancellation": {"cancel"},
+    "fee": {"charge", "cost"},
+    "charge": {"fee", "cost"},
+    "cost": {"charge", "fee", "price"},
+    "free": {"threshold"},
+    "size": {"fit", "measurement"},
+    "fit": {"size"},
+    "wash": {"care", "clean"},
+    "care": {"wash"},
+    "pay": {"payment", "upi", "card"},
+    "payment": {"pay", "upi", "card"},
+}
+
+BOILERPLATE = re.compile(
+    r"(KNOWLEDGE BASE NOTICE|RETRIEVAL BOUNDARIES|DOCUMENT ID|GROUNDING:|CLASSIFICATION:|"
+    r"authoritative policy reference|grounding our store AI|PostgreSQL|RAG |governed by active store settings|"
+    r"Priority \d|Tier \d|escalation tiers|we stand behind|intent matching|natural language phrasing|chatbot must|knowledge base)",
+    re.IGNORECASE,
+)
+UNFILLED = re.compile(r"\[[A-Z][A-Z0-9_]{2,}\]")
+
+
+def _stem(word: str) -> str:
+    w = word.lower()
+    for suffix in ("ations", "ation", "ments", "ment", "ings", "ing", "ies", "ed", "es", "s"):
+        if len(w) > len(suffix) + 2 and w.endswith(suffix):
+            w = w[: -len(suffix)] + ("y" if suffix == "ies" else "")
+            break
+    return {"delivery": "deliver", "shipping": "ship", "shipp": "ship", "returnable": "return",
+            "refundable": "refund", "exchangeable": "exchange", "cancell": "cancel"}.get(w, w)
+
+
+def _terms(text: str) -> List[str]:
+    return [_stem(t) for t in re.findall(r"[a-zA-Z]{2,}", text or "") if t.lower() not in STOPWORDS]
+
+
+def _title_from_filename(name: str) -> str:
+    stem = re.sub(r"\.pdf$", "", name or "", flags=re.IGNORECASE)
+    stem = re.sub(r"^\d+[-_ ]*", "", stem)
+    words = re.split(r"[-_ ]+", stem)
+    return " ".join(w.capitalize() for w in words if w) or "Store document"
+
+
+def _sentences(passage: str) -> List[str]:
+    """Whole sentences from a text window; the cut-off first and last fragments are dropped."""
+    text = re.sub(r"\s+", " ", passage or "").strip()
+    text = re.sub(r"\s*•\s*", ". ", text)
+    text = re.sub(r"([.!?:])\s*\.\s", r"\1 ", text)
+    # Keep only the answer part of FAQ lines.
+    text = re.sub(r"\bQ:\s[^?]*\?\s*A:\s*", "", text)
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])", text)
+    if len(parts) > 1 and not re.match(r"^[A-Z0-9\"'(]", parts[0]):
+        parts = parts[1:]
+    if parts and not re.search(r"[.!?)]$", parts[-1]):
+        parts = parts[:-1]
+    out = []
+    for p in parts:
+        p = p.strip()
+        p = re.sub(r"^A:\s*", "", p)
+        if len(p) < 25 or not re.match(r"^[A-Z0-9\"'(₹]", p) or BOILERPLATE.search(p) or UNFILLED.search(p) or "Q:" in p:
+            continue
+        words = re.findall(r"[A-Za-z]+", p)
+        capitalised = sum(1 for w in words if w[0].isupper())
+        if len(words) < 6 or capitalised / len(words) > 0.6:
+            continue  # a heading or a list of names, not an answer
+        out.append(p)
+    return out
+
+
+def _covered(query_terms: List[str], sentence: str) -> set:
+    words = set(_terms(sentence))
+    hit = set()
+    for t in set(query_terms):
+        if t in words or SYNONYMS.get(t, set()) & words:
+            hit.add(t)
+    return hit
 
 
 class RAGService:
-    """Retrieval-Augmented Generation service for store documentation."""
+    """Retrieves passages from the admin-managed knowledge base via the Spring Boot API."""
 
-    async def search_knowledge_base(self, query: str, top_k: int = 2) -> List[Dict[str, Any]]:
-        """Searches grounded policy documents matching the user's inquiry."""
-        q_lower = query.lower()
-        scored_docs = []
+    async def _fetch(self, query: str, top_k: int, terms: List[str]) -> List[Dict[str, Any]]:
+        url = f"{settings.SPRING_BOOT_BASE_URL.rstrip('/')}/api/chat/knowledge/search"
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "X-AI-Service-Key": settings.AI_SERVICE_API_KEY,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=settings.REQUEST_TIMEOUT_SECONDS) as client:
+                res = await client.post(url, json={"query": query, "topK": top_k, "terms": terms}, headers=headers)
+            if res.status_code != 200:
+                logger.warning(f"Knowledge base search failed: {res.status_code}")
+                return []
+            return (res.json() or {}).get("data") or []
+        except Exception as e:
+            logger.error(f"Knowledge base search error: {e}")
+            return []
 
-        for doc in DEFAULT_POLICY_DOCS:
-            score = 0
-            # Keyword matching score
-            for kw in doc["keywords"]:
-                if kw in q_lower:
-                    score += 3
-            # Term overlap score
-            for word in q_lower.split():
-                if len(word) > 3 and word in doc["content"].lower():
-                    score += 1
+    async def search_knowledge_base(self, query: str, top_k: int = 3) -> List[Dict[str, Any]]:
+        """Returns the sentences that answer the question, best first, or [] if none do."""
+        q_terms = _terms(query)
+        if not q_terms:
+            return []
+        expanded = sorted({t for q in set(q_terms) for t in ({q} | SYNONYMS.get(q, set()))})
+        passages = await self._fetch(query, 12, expanded)
 
-            if score > 0:
-                scored_docs.append((score, doc))
+        q_set = set(q_terms)
+        scored: List[Tuple[float, int, Dict[str, Any]]] = []
+        seen = set()
+        order = 0
+        for p in passages:
+            name = p.get("documentName") or "Store document"
+            for sentence in _sentences(p.get("content") or ""):
+                key = sentence.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                hit = _covered(q_terms, sentence)
+                if not hit:
+                    continue
+                coverage = len(hit) / len(q_set)
+                # Rank among sentences that cover the question: the document named after the
+                # topic first, then sentences that state something concrete (a number, a price).
+                doc_terms = set(_terms(name.replace("-", " ")))
+                rank = coverage
+                if any(t in doc_terms or SYNONYMS.get(t, set()) & doc_terms for t in q_set):
+                    rank += 0.15
+                if re.search(r"\d", sentence):
+                    rank += 0.05
+                if "chatbot" in name.lower():
+                    rank -= 0.3  # describes the assistant itself, not the store
+                order += 1
+                scored.append((rank, -order, {
+                    "title": _title_from_filename(name),
+                    "document_name": name,
+                    "page_number": p.get("pageNumber"),
+                    "score": round(coverage, 2),
+                    "coverage": coverage,
+                    "content": sentence,
+                }))
 
-        # Sort by relevance
-        scored_docs.sort(key=lambda x: x[0], reverse=True)
-        results = [item[1] for item in scored_docs[:top_k]]
-        return results
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        if not scored or scored[0][2]["coverage"] < MIN_COVERAGE or scored[0][0] < MIN_COVERAGE:
+            return []
+        best = scored[0][0]
+        top_doc = scored[0][2]["document_name"]
+        # Stay with the best document so the reply reads as one answer.
+        return [d for r, _, d in scored
+                if d["document_name"] == top_doc and r >= max(MIN_COVERAGE, best - 0.2)][:MAX_SENTENCES]
+
+    def compose_answer(self, docs: List[Dict[str, Any]]) -> str:
+        """Quotes the matching sentences and names the document they came from."""
+        if not docs:
+            return ""
+        lines = [d["content"] for d in docs]
+        first = docs[0]
+        source = first["title"] + (f", page {first['page_number']}" if first.get("page_number") else "")
+        return " ".join(lines) + f"\n\nSource: {source}"
 
     def extract_sources(self, docs: List[Dict[str, Any]]) -> List[SourceCitation]:
-        """Converts retrieved doc chunks into structured citations for the UI."""
+        """Structured citations for the chat UI and the admin conversation monitor."""
         citations = []
+        unique = {}
         for doc in docs:
+            unique.setdefault(doc["document_name"], doc)
+        for doc in unique.values():
+            snippet = doc["content"]
             citations.append(SourceCitation(
                 title=doc["title"],
                 document_name=doc["document_name"],
                 page_number=doc.get("page_number"),
-                snippet=doc["content"][:160] + "..."
+                snippet=snippet[:220] + ("…" if len(snippet) > 220 else "")
             ))
         return citations
 

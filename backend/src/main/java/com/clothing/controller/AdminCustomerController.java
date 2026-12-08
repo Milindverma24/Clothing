@@ -104,6 +104,7 @@ public class AdminCustomerController {
             user = userRepository.save(user);
         }
 
+        com.clothing.service.AdminAuditService.describe("Customer " + user.getEmail() + " set to " + user.getStatus());
         return ResponseEntity.ok(ApiResponse.ok(UserDto.fromEntity(user), "Customer status updated"));
     }
 }

@@ -1,5 +1,8 @@
 package com.clothing.repository;
 
+import org.springframework.data.repository.query.Param;
+import java.util.Optional;
+
 import com.clothing.entity.AiMessage;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,10 +19,26 @@ public interface AiMessageRepository extends JpaRepository<AiMessage, Long> {
 
     Page<AiMessage> findByErrorStatusNotNullOrderByCreatedAtDesc(Pageable pageable);
 
-    @Query("SELECT m FROM AiMessage m WHERE m.errorStatus IS NOT NULL OR " +
-           "(m.senderType = 'ASSISTANT' AND LOWER(m.content) LIKE '%couldn''t find that information%') " +
-           "ORDER BY m.createdAt DESC")
-    Page<AiMessage> findUnansweredQuestions(Pageable pageable);
+    @Query("SELECT m FROM AiMessage m WHERE m.senderType = 'ASSISTANT' AND m.errorStatus IS NOT NULL " +
+           "AND (:status IS NULL OR COALESCE(m.reviewStatus, 'OPEN') = :status)")
+    Page<AiMessage> findUnansweredQuestions(@Param("status") String status, Pageable pageable);
+
+    @Query("SELECT COUNT(m) FROM AiMessage m WHERE m.senderType = 'ASSISTANT' AND m.errorStatus IS NOT NULL " +
+           "AND COALESCE(m.reviewStatus, 'OPEN') = 'OPEN'")
+    long countOpenUnanswered();
+
+    @Query("SELECT COUNT(m) FROM AiMessage m WHERE m.conversation.id = :conversationId AND m.senderType = 'ASSISTANT' " +
+           "AND m.errorStatus IS NOT NULL AND COALESCE(m.reviewStatus, 'OPEN') = 'OPEN'")
+    long countOpenUnansweredInConversation(@Param("conversationId") Long conversationId);
+
+    @Query("SELECT m FROM AiMessage m WHERE m.conversation.id = :conversationId AND m.senderType = 'ASSISTANT' " +
+           "AND m.errorStatus IS NOT NULL AND COALESCE(m.reviewStatus, 'OPEN') = 'OPEN'")
+    List<AiMessage> findOpenUnansweredInConversation(@Param("conversationId") Long conversationId);
+
+    List<AiMessage> findByConversationIdAndSequenceNumberGreaterThanOrderBySequenceNumberAsc(Long conversationId, Integer sequenceNumber);
+
+    Optional<AiMessage> findFirstByConversationIdAndSenderTypeAndSequenceNumberLessThanOrderBySequenceNumberDesc(
+            Long conversationId, String senderType, Integer sequenceNumber);
 
     long countByIsHelpfulTrue();
 

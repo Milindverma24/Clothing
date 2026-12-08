@@ -190,3 +190,113 @@
   from { transform: translateX(24px); opacity: 0; }
   to { transform: none; opacity: 1; }
 }
+
+/* ---------------------------------------------------------------------------------------------
+   Home hero: depth and entrance.
+   --px / --py follow the mouse (-1..1) and --sp follows scroll (0..1); HeroCarousel sets them.
+   The photo is the deepest plane and the copy floats 70px in front, so tilting the scene moves
+   them against each other. Scrolling tips the whole frame back into a rounded card.
+   --------------------------------------------------------------------------------------------- */
+.hero-stage {
+  perspective: 1600px;
+  perspective-origin: 50% 50%;
+}
+.hero-3d {
+  transform-style: preserve-3d;
+}
+.hero-frame {
+  transform: translate3d(0, calc(var(--sp, 0) * 5%), 0) scale(calc(1 - var(--sp, 0) * 0.08))
+    rotateX(calc(var(--sp, 0) * 6deg - var(--py, 0) * 1.6deg)) rotateY(calc(var(--px, 0) * 2.4deg));
+  will-change: transform;
+}
+/* Slightly oversized so tilting never shows the frame's edges. */
+.hero-clip {
+  position: absolute;
+  inset: -1.5%;
+  overflow: hidden;
+  border-radius: calc(var(--sp, 0) * 36px);
+}
+.hero-photo-depth {
+  transform: translate3d(calc(var(--px, 0) * -14px), calc(var(--py, 0) * -9px + var(--sp, 0) * 48px), 0) scale(1.06);
+}
+/* translateZ(70px) magnifies by 1600/1530 at this perspective; the scale undoes that at rest. */
+.hero-copy-depth {
+  transform: translate3d(calc(var(--px, 0) * 12px), calc(var(--py, 0) * 8px), 70px) scale(0.9563);
+  opacity: calc(1 - var(--sp, 0) * 1.5);
+}
+
+/* Entrance (first visit of a session): the photo flies forward and opens out to full bleed. */
+.hero-intro .hero-frame-wrap {
+  animation: hero-frame-in 1700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.hero-intro .hero-clip {
+  animation: hero-clip-in 1500ms cubic-bezier(0.65, 0, 0.35, 1) backwards;
+}
+.hero-intro .hero-zoom {
+  animation: hero-zoom-in 2400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.hero-anim-word {
+  animation: hero-word 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 100%;
+}
+.hero-anim-word-long {
+  animation: hero-word 1200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 100%;
+}
+.hero-anim-rise {
+  animation: hero-rise 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* Hold everything at its first frame until the first photo has loaded. */
+.hero-waiting .hero-frame-wrap,
+.hero-waiting .hero-clip,
+.hero-waiting .hero-zoom,
+.hero-waiting [data-hero-anim] {
+  animation-play-state: paused;
+}
+
+@keyframes hero-frame-in {
+  from { transform: translate3d(0, 6%, -360px) rotateX(10deg); }
+  to { transform: none; }
+}
+@keyframes hero-clip-in {
+  from { clip-path: inset(16% 24% 16% 24% round 32px); }
+  to { clip-path: inset(0 0 0 0 round 0px); }
+}
+@keyframes hero-zoom-in {
+  from { transform: scale(1.32); }
+  to { transform: none; }
+}
+@keyframes hero-word {
+  from { opacity: 0; transform: perspective(700px) translate3d(0, 108%, 0) rotateX(-80deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hero-rise {
+  from { opacity: 0; transform: translate3d(0, 18px, 0); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+/* Scroll reveal: [data-reveal] blocks tip up into place as they enter the viewport.
+   Only active once useScrollReveal has run (and never with reduced motion), so content is
+   never hidden without script. --reveal-i staggers items in a row. */
+.reveal-on [data-reveal] {
+  opacity: 0;
+  transform: perspective(1200px) translate3d(0, 40px, 0) rotateX(8deg);
+  transform-origin: 50% 0%;
+  transition:
+    opacity 900ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 1100ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--reveal-i, 0) * 70ms);
+}
+.reveal-on [data-reveal].is-revealed {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-frame,
+  .hero-photo-depth,
+  .hero-copy-depth {
+    transform: none;
+    opacity: 1;
+  }
+}

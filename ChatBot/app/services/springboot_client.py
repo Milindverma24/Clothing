@@ -495,9 +495,13 @@ class SpringBootClient:
         sources: Optional[List[Dict[str, Any]]] = None,
         latency_ms: int = 150,
         model_name: str = "ai-agent-v2",
-        error_status: Optional[str] = None
+        error_status: Optional[str] = None,
+        customer_token: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
-        """Syncs chat turns into the unified Spring Boot database."""
+        """Syncs chat turns into the unified Spring Boot database.
+
+        The customer is identified by the backend from the forwarded JWT, never from user_email.
+        """
         url = f"{self.base_url}/api/chat/sync-turn"
         payload = {
             "conversationId": conversation_id,
@@ -515,7 +519,7 @@ class SpringBootClient:
         }
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                res = await client.post(url, json=payload, headers=self._headers())
+                res = await client.post(url, json=payload, headers=self._headers(customer_token))
                 if res.status_code == 200:
                     data = res.json()
                     return data.get("data") or data

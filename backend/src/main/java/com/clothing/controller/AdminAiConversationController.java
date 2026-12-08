@@ -1,7 +1,9 @@
 package com.clothing.controller;
 
 import com.clothing.dto.*;
+import com.clothing.security.UserPrincipal;
 import com.clothing.service.AiConversationService;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -9,6 +11,8 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/admin/ai-conversations")
@@ -72,11 +76,22 @@ public class AdminAiConversationController {
     @PostMapping("/{id}/reply")
     public ResponseEntity<ApiResponse<AiMessageDTO>> sendAdminReply(
             @PathVariable Long id,
-            @RequestBody AdminReplyRequestDTO request) {
+            @RequestBody AdminReplyRequestDTO request,
+            @AuthenticationPrincipal UserPrincipal principal) {
 
-        AiMessageDTO reply = aiConversationService.sendAdminReply(
-                id, request.getMessage(), request.getAdminName()
-        );
+        String message = request.getMessage() != null ? request.getMessage().trim() : "";
+        if (message.isEmpty()) {
+            throw new com.clothing.exception.ApiException("Write a reply before sending.");
+        }
+        if (message.length() > 4000) {
+            throw new com.clothing.exception.ApiException("Replies are limited to 4,000 characters.");
+        }
+        // The name shown to the customer is the signed-in admin's, not whatever the client sends.
+        String adminName = principal != null && principal.getFullName() != null && !principal.getFullName().isBlank()
+                ? principal.getFullName() + " (Nova support)"
+                : "Nova support";
+        AiMessageDTO reply = aiConversationService.sendAdminReply(id, message, adminName);
+        com.clothing.service.AdminAuditService.describe("Replied in conversation #" + id + ": \"" + abbreviate(message) + "\"");
         return ResponseEntity.ok(ApiResponse.ok(reply));
     }
 
@@ -120,11 +135,37 @@ public class AdminAiConversationController {
      */
     @GetMapping("/unanswered")
     public ResponseEntity<ApiResponse<Page<UnansweredQuestionDTO>>> getUnanswered(
+            @RequestParam(defaultValue = "OPEN") String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
 
-        Page<UnansweredQuestionDTO> result = aiConversationService.getUnansweredQuestions(page, size);
+        Page<UnansweredQuestionDTO> result = aiConversationService.getUnansweredQuestions(
+                status, Math.max(0, page), Math.min(100, Math.max(1, size)));
         return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    /**
+     * Marks an unanswered question RESOLVED or DISMISSED (or OPEN again), with an optional note,
+     * e.g. which knowledge base document now covers it.
+     * PATCH /api/admin/ai-conversations/unanswered/{messageId}
+     */
+    @PatchMapping("/unanswered/{messageId}")
+    public ResponseEntity<ApiResponse<UnansweredQuestionDTO>> reviewUnanswered(
+            @PathVariable Long messageId,
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        String adminName = principal != null ? principal.getFullName() : "Admin";
+        UnansweredQuestionDTO updated = aiConversationService.reviewUnanswered(
+                messageId, body.get("status"), body.get("note"), adminName);
+        com.clothing.service.AdminAuditService.describe("Question " + updated.getStatus().toLowerCase()
+                + ": \"" + abbreviate(updated.getUserQuestion()) + "\"");
+        return ResponseEntity.ok(ApiResponse.ok(updated));
+    }
+
+    private static String abbreviate(String text) {
+        if (text == null) return "";
+        return text.length() <= 80 ? text : text.substring(0, 77) + "...";
     }
 
     /**
@@ -136,7 +177,11 @@ public class AdminAiConversationController {
             @PathVariable Long id,
             @RequestParam String status) {
 
+        if (status == null || !Set.of("ACTIVE", "CLOSED", "ARCHIVED").contains(status.toUpperCase())) {
+            throw new com.clothing.exception.ApiException("Status must be ACTIVE, CLOSED or ARCHIVED.");
+        }
         aiConversationService.updateStatus(id, status);
+        com.clothing.service.AdminAuditService.describe("Conversation #" + id + " set to " + status.toUpperCase());
         return ResponseEntity.ok(ApiResponse.ok("Status updated successfully to " + status));
     }
 

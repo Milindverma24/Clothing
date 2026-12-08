@@ -156,7 +156,7 @@ class AiConversationServiceTest {
         when(conversationRepository.count()).thenReturn(25L);
         when(conversationRepository.countByStartedAtAfter(any())).thenReturn(5L);
         when(conversationRepository.countByStatus("ACTIVE")).thenReturn(18L);
-        when(conversationRepository.countByHasUnansweredTrue()).thenReturn(2L);
+        when(messageRepository.countOpenUnanswered()).thenReturn(2L);
         when(conversationRepository.sumTotalMessages()).thenReturn(110L);
         when(conversationRepository.sumTotalRagQueries()).thenReturn(45L);
         when(conversationRepository.sumTotalProductSearches()).thenReturn(30L);
@@ -204,5 +204,66 @@ class AiConversationServiceTest {
         assertFalse(mockConversation.getHasUnanswered());
         assertEquals(1, mockConversation.getMessageCount());
         verify(conversationRepository).save(mockConversation);
+    }
+
+    @Test
+    @DisplayName("getOrCreateConversation never reuses another customer's conversation")
+    void testGetOrCreateConversation_DoesNotReuseOtherUsersThread() {
+        mockConversation.setUserId(7L);
+        when(conversationRepository.findById(10L)).thenReturn(Optional.of(mockConversation));
+        when(conversationRepository.save(any(AiConversation.class))).thenAnswer(invocation -> {
+            AiConversation c = invocation.getArgument(0);
+            c.setId(11L);
+            return c;
+        });
+
+        AiConversation conv = aiConversationService.getOrCreateConversation(10L, "user_8", 8L, "Other Customer", "other@example.com", "Hi");
+
+        assertEquals(11L, conv.getId());
+        assertEquals(8L, conv.getUserId());
+        assertEquals(7L, mockConversation.getUserId());
+    }
+
+    @Test
+    @DisplayName("getOrCreateConversation continues a signed-in customer's active thread")
+    void testGetOrCreateConversation_ContinuesUsersThread() {
+        mockConversation.setUserId(7L);
+        when(conversationRepository.findFirstByUserIdAndStatusOrderByLastActivityAtDesc(7L, "ACTIVE"))
+                .thenReturn(Optional.of(mockConversation));
+
+        AiConversation conv = aiConversationService.getOrCreateConversation(null, "user_7", 7L, "Milind Verma", "milind@example.com", "Hello again");
+
+        assertEquals(10L, conv.getId());
+        verify(conversationRepository, never()).save(any(AiConversation.class));
+    }
+
+    @Test
+    @DisplayName("reviewUnanswered marks a question resolved and clears the conversation flag")
+    void testReviewUnanswered() {
+        mockConversation.setHasUnanswered(true);
+        AiMessage assistant = new AiMessage();
+        assistant.setId(55L);
+        assistant.setConversation(mockConversation);
+        assistant.setSenderType("ASSISTANT");
+        assistant.setContent("I couldn't find that information.");
+        assistant.setErrorStatus("INSUFFICIENT_KNOWLEDGE_CONTEXT");
+        assistant.setSequenceNumber(2);
+        when(messageRepository.findById(55L)).thenReturn(Optional.of(assistant));
+        when(messageRepository.countOpenUnansweredInConversation(10L)).thenReturn(0L);
+
+        UnansweredQuestionDTO dto = aiConversationService.reviewUnanswered(55L, "resolved", "Added to FAQ", "Admin");
+
+        assertEquals("RESOLVED", dto.getStatus());
+        assertEquals("Admin", dto.getResolvedBy());
+        assertEquals("Added to FAQ", dto.getResolutionNote());
+        assertEquals("I couldn't find that information.", assistant.getContent());
+        assertFalse(mockConversation.getHasUnanswered());
+    }
+
+    @Test
+    @DisplayName("reviewUnanswered rejects unknown statuses")
+    void testReviewUnanswered_InvalidStatus() {
+        assertThrows(com.clothing.exception.ApiException.class,
+                () -> aiConversationService.reviewUnanswered(55L, "DELETED", null, "Admin"));
     }
 }

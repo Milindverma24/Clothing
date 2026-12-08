@@ -35,6 +35,13 @@ public class AiConversationService {
     private final AiMessageSourceRepository sourceRepository;
     private final AiMessageProductRepository productRepository;
 
+    /** Optional so unit tests that build the service with mocks keep working. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.clothing.repository.UserNotificationRepository notificationRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.clothing.repository.UserRepository userRepository;
+
     public AiConversationService(
             AiConversationRepository conversationRepository,
             AiMessageRepository messageRepository,
@@ -47,7 +54,7 @@ public class AiConversationService {
     }
 
     /**
-     * Resolves an existing active conversation or creates a new one.
+     * Resolves an existing active conversation or creates a new one (no signed-in user).
      */
     @Transactional
     public AiConversation getOrCreateConversation(
@@ -56,33 +63,52 @@ public class AiConversationService {
             String userName,
             String userEmail,
             String firstMessage) {
+        return getOrCreateConversation(conversationId, sessionId, null, userName, userEmail, firstMessage);
+    }
+
+    /**
+     * Resolves the caller's active conversation or creates a new one.
+     *
+     * <p>A signed-in customer keeps one running thread, found by their user id, so the same
+     * history (including support replies) is there after logging out and back in or on another
+     * device. A guest's thread is found by the browser's session id. A conversation is only ever
+     * reused by its owner, and closed or archived threads are never reopened by the customer.
+     */
+    @Transactional
+    public AiConversation getOrCreateConversation(
+            Long conversationId,
+            String sessionId,
+            Long userId,
+            String userName,
+            String userEmail,
+            String firstMessage) {
 
         if (conversationId != null) {
             Optional<AiConversation> existing = conversationRepository.findById(conversationId);
-            if (existing.isPresent()) {
-                AiConversation conv = existing.get();
-                if (userName != null && !userName.isBlank()) conv.setUserName(userName);
-                if (userEmail != null && !userEmail.isBlank()) conv.setUserEmail(userEmail);
-                return conv;
+            if (existing.isPresent() && isActive(existing.get()) && ownedBy(existing.get(), userId, sessionId)) {
+                return touchIdentity(existing.get(), userId, userName, userEmail);
             }
         }
 
-        if (sessionId != null && !sessionId.isBlank()) {
-            Optional<AiConversation> existingSession = conversationRepository.findBySessionId(sessionId);
-            if (existingSession.isPresent()) {
-                AiConversation conv = existingSession.get();
-                if ("ACTIVE".equalsIgnoreCase(conv.getStatus())) {
-                    if (userName != null && !userName.isBlank()) conv.setUserName(userName);
-                    if (userEmail != null && !userEmail.isBlank()) conv.setUserEmail(userEmail);
-                    return conv;
-                }
+        if (userId != null) {
+            Optional<AiConversation> mine = conversationRepository
+                    .findFirstByUserIdAndStatusOrderByLastActivityAtDesc(userId, "ACTIVE");
+            if (mine.isPresent()) {
+                return touchIdentity(mine.get(), userId, userName, userEmail);
+            }
+        } else if (sessionId != null && !sessionId.isBlank()) {
+            Optional<AiConversation> guestThread = conversationRepository
+                    .findFirstBySessionIdAndUserIdIsNullAndStatusOrderByLastActivityAtDesc(sessionId, "ACTIVE");
+            if (guestThread.isPresent()) {
+                return touchIdentity(guestThread.get(), null, userName, userEmail);
             }
         }
 
         // Create a new conversation
         AiConversation newConv = new AiConversation();
+        newConv.setUserId(userId);
         newConv.setSessionId(sessionId != null && !sessionId.isBlank() ? sessionId : UUID.randomUUID().toString());
-        newConv.setUserName(userName != null && !userName.isBlank() ? userName : "Customer #" + (int)(Math.random() * 9000 + 1000));
+        newConv.setUserName(userName != null && !userName.isBlank() ? userName : "Guest");
         newConv.setUserEmail(userEmail);
         newConv.setStatus("ACTIVE");
         newConv.setStartedAt(LocalDateTime.now());
@@ -93,6 +119,65 @@ public class AiConversationService {
         newConv.setTitle(title);
 
         return conversationRepository.save(newConv);
+    }
+
+    private static boolean isActive(AiConversation conv) {
+        return "ACTIVE".equalsIgnoreCase(conv.getStatus());
+    }
+
+    private static boolean ownedBy(AiConversation conv, Long userId, String sessionId) {
+        if (conv.getUserId() != null) {
+            return conv.getUserId().equals(userId);
+        }
+        if (userId != null) {
+            return false;
+        }
+        // Guest thread: the browser must present the same session id it was created with.
+        return sessionId == null || sessionId.equals(conv.getSessionId());
+    }
+
+    private static AiConversation touchIdentity(AiConversation conv, Long userId, String userName, String userEmail) {
+        if (userId != null && conv.getUserId() == null) conv.setUserId(userId);
+        if (userName != null && !userName.isBlank()) conv.setUserName(userName);
+        if (userEmail != null && !userEmail.isBlank()) conv.setUserEmail(userEmail);
+        return conv;
+    }
+
+    /**
+     * Returns the caller's current thread and any messages after {@code afterSequence}, so the chat
+     * widget can restore history and pick up replies from the support team. Signed-in customers
+     * are matched by user id; guests by their browser session id (never a signed-in user's thread).
+     */
+    @Transactional(readOnly = true)
+    public Optional<AiConversationDetailDTO> getCustomerThread(Long userId, String sessionId, Long conversationId, int afterSequence) {
+        Optional<AiConversation> conv = Optional.empty();
+        if (conversationId != null) {
+            conv = conversationRepository.findById(conversationId)
+                    .filter(c -> userId != null ? userId.equals(c.getUserId())
+                            : (c.getUserId() == null && sessionId != null && sessionId.equals(c.getSessionId())));
+        }
+        if (conv.isEmpty() && userId != null) {
+            conv = conversationRepository.findFirstByUserIdOrderByLastActivityAtDesc(userId);
+        }
+        if (conv.isEmpty() && userId == null && sessionId != null && !sessionId.isBlank()) {
+            conv = conversationRepository.findFirstBySessionIdAndUserIdIsNullOrderByLastActivityAtDesc(sessionId);
+        }
+        return conv.map(c -> {
+            AiConversationDetailDTO detail = new AiConversationDetailDTO();
+            detail.setId(c.getId());
+            detail.setTitle(c.getTitle());
+            detail.setStatus(c.getStatus());
+            detail.setStartedAt(c.getStartedAt());
+            detail.setLastActivityAt(c.getLastActivityAt());
+            detail.setMessageCount(c.getMessageCount());
+            List<AiMessageDTO> messages = messageRepository
+                    .findByConversationIdAndSequenceNumberGreaterThanOrderBySequenceNumberAsc(c.getId(), afterSequence)
+                    .stream()
+                    .map(this::mapToMessageDTO)
+                    .collect(Collectors.toList());
+            detail.setMessages(messages);
+            return detail;
+        });
     }
 
     /**
@@ -110,7 +195,7 @@ public class AiConversationService {
             String modelName,
             String errorStatus) {
 
-        int currentSeq = conv.getMessages().size();
+        int currentSeq = conv.getMessageCount() != null ? conv.getMessageCount() : 0;
 
         // 1. User Message
         AiMessage userMsg = new AiMessage();
@@ -332,7 +417,32 @@ public class AiConversationService {
         conv.setStatus("ACTIVE");
         conversationRepository.save(conv);
 
+        // A human answer closes the open questions in this thread.
+        for (AiMessage open : messageRepository.findOpenUnansweredInConversation(conversationId)) {
+            open.setReviewStatus("RESOLVED");
+            open.setResolvedBy(msg.getModelName());
+            open.setResolvedAt(LocalDateTime.now());
+            open.setResolutionNote("Answered in chat by the support team.");
+            messageRepository.save(open);
+        }
+
+        notifyCustomerOfReply(conv);
+
         return mapToMessageDTO(saved);
+    }
+
+    /** Leaves a notification in the customer's account so they see the reply even if the chat is closed. */
+    private void notifyCustomerOfReply(AiConversation conv) {
+        if (conv.getUserId() == null || notificationRepository == null || userRepository == null) {
+            return;
+        }
+        userRepository.findById(conv.getUserId()).ifPresent(user ->
+                notificationRepository.save(new com.clothing.entity.UserNotification(
+                        user,
+                        "Nova support replied",
+                        "Our team answered your question in the shopping assistant. Open the chat to read it.",
+                        "ACCOUNT",
+                        "/?chat=open")));
     }
 
     /**
@@ -340,32 +450,84 @@ public class AiConversationService {
      */
     @Transactional(readOnly = true)
     public Page<UnansweredQuestionDTO> getUnansweredQuestions(int page, int size) {
+        return getUnansweredQuestions("ALL", page, size);
+    }
+
+    /**
+     * Unanswered questions filtered by review status: OPEN, RESOLVED, DISMISSED or ALL.
+     */
+    @Transactional(readOnly = true)
+    public Page<UnansweredQuestionDTO> getUnansweredQuestions(String status, int page, int size) {
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
-        Page<AiMessage> messages = messageRepository.findUnansweredQuestions(pageable);
+        String filter = (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)) ? null : status.toUpperCase();
+        Page<AiMessage> messages = messageRepository.findUnansweredQuestions(filter, pageable);
 
-        return messages.map(msg -> {
-            AiConversation conv = msg.getConversation();
-            // Try to find the preceding user question
-            String question = "Inquiry";
-            List<AiMessage> convMessages = messageRepository.findByConversationIdOrderBySequenceNumberAsc(conv.getId());
-            for (int i = 0; i < convMessages.size(); i++) {
-                if (convMessages.get(i).getId().equals(msg.getId()) && i > 0) {
-                    question = convMessages.get(i - 1).getContent();
-                    break;
-                }
-            }
+        return messages.map(this::toUnansweredDTO);
+    }
 
-            return new UnansweredQuestionDTO(
-                    msg.getId(),
-                    conv.getId(),
-                    conv.getUserName(),
-                    conv.getUserEmail(),
-                    question,
-                    msg.getContent(),
-                    msg.getErrorStatus() != null ? msg.getErrorStatus() : "No relevant information found in knowledge base.",
-                    msg.getCreatedAt()
-            );
-        });
+    private UnansweredQuestionDTO toUnansweredDTO(AiMessage msg) {
+        AiConversation conv = msg.getConversation();
+        String question = messageRepository
+                .findFirstByConversationIdAndSenderTypeAndSequenceNumberLessThanOrderBySequenceNumberDesc(
+                        conv.getId(), "USER", msg.getSequenceNumber())
+                .map(AiMessage::getContent)
+                .orElse("(question not recorded)");
+
+        UnansweredQuestionDTO dto = new UnansweredQuestionDTO(
+                msg.getId(),
+                conv.getId(),
+                conv.getUserName(),
+                conv.getUserEmail(),
+                question,
+                msg.getContent(),
+                msg.getErrorStatus() != null ? msg.getErrorStatus() : "No relevant information found in knowledge base.",
+                msg.getCreatedAt()
+        );
+        dto.setStatus(msg.getReviewStatus() != null ? msg.getReviewStatus() : "OPEN");
+        dto.setResolvedBy(msg.getResolvedBy());
+        dto.setResolvedAt(msg.getResolvedAt());
+        dto.setResolutionNote(msg.getResolutionNote());
+        dto.setConversationStatus(conv.getStatus());
+        return dto;
+    }
+
+    @Transactional(readOnly = true)
+    public long countOpenUnanswered() {
+        return messageRepository.countOpenUnanswered();
+    }
+
+    /**
+     * Records the admin's follow-up on an unanswered question (RESOLVED, DISMISSED or OPEN again).
+     * Only review metadata changes; the customer's and assistant's messages stay as they were.
+     */
+    @Transactional
+    public UnansweredQuestionDTO reviewUnanswered(Long messageId, String status, String note, String adminName) {
+        String next = status == null ? "" : status.trim().toUpperCase();
+        if (!Set.of("OPEN", "RESOLVED", "DISMISSED").contains(next)) {
+            throw new com.clothing.exception.ApiException("Status must be OPEN, RESOLVED or DISMISSED.");
+        }
+        AiMessage msg = messageRepository.findById(messageId)
+                .filter(m -> m.getErrorStatus() != null)
+                .orElseThrow(() -> new ResourceNotFoundException("Unanswered question", "id", messageId));
+
+        if ("OPEN".equals(next)) {
+            msg.setReviewStatus("OPEN");
+            msg.setResolvedBy(null);
+            msg.setResolvedAt(null);
+            msg.setResolutionNote(null);
+        } else {
+            msg.setReviewStatus(next);
+            msg.setResolvedBy(adminName);
+            msg.setResolvedAt(LocalDateTime.now());
+            msg.setResolutionNote(note != null && !note.isBlank() ? note.trim() : null);
+        }
+        messageRepository.save(msg);
+
+        AiConversation conv = msg.getConversation();
+        conv.setHasUnanswered(messageRepository.countOpenUnansweredInConversation(conv.getId()) > 0);
+        conversationRepository.save(conv);
+
+        return toUnansweredDTO(msg);
     }
 
     /**
@@ -381,7 +543,7 @@ public class AiConversationService {
         LocalDateTime startOfToday = LocalDate.now().atStartOfDay();
         stats.setTodayConversations(conversationRepository.countByStartedAtAfter(startOfToday));
         stats.setActiveConversations(conversationRepository.countByStatus("ACTIVE"));
-        stats.setUnansweredCount(conversationRepository.countByHasUnansweredTrue());
+        stats.setUnansweredCount(messageRepository.countOpenUnanswered());
 
         stats.setTotalMessages(conversationRepository.sumTotalMessages());
         stats.setTotalRagQueries(conversationRepository.sumTotalRagQueries());

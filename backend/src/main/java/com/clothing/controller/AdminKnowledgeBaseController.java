@@ -50,7 +50,8 @@ public class AdminKnowledgeBaseController {
      */
     @PostMapping("/documents")
     public ResponseEntity<ApiResponse<DocumentSummaryDTO>> uploadDocument(
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal com.clothing.security.UserPrincipal principal) {
 
         // 1. Validation
         if (file.isEmpty()) {
@@ -64,6 +65,22 @@ public class AdminKnowledgeBaseController {
         String originalName = file.getOriginalFilename();
         if (originalName == null || !originalName.toLowerCase().endsWith(".pdf")) {
             return ResponseEntity.badRequest().body(ApiResponse.error("Only PDF documents are supported"));
+        }
+        // Keep only the file's own name (never a client-supplied path).
+        originalName = Paths.get(originalName.replace('\\', '/')).getFileName().toString();
+        String contentType = file.getContentType();
+        if (contentType != null && !contentType.isBlank()
+                && !contentType.equalsIgnoreCase("application/pdf")
+                && !contentType.equalsIgnoreCase("application/octet-stream")) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Only PDF documents are supported"));
+        }
+        try (java.io.InputStream head = file.getInputStream()) {
+            byte[] magic = head.readNBytes(5);
+            if (!"%PDF-".equals(new String(magic, java.nio.charset.StandardCharsets.US_ASCII))) {
+                return ResponseEntity.badRequest().body(ApiResponse.error("This file is not a valid PDF."));
+            }
+        } catch (IOException e) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Could not read the uploaded file."));
         }
 
         try {
@@ -82,12 +99,13 @@ public class AdminKnowledgeBaseController {
             document.setMimeType("application/pdf");
             document.setFileSize(file.getSize());
             document.setStatus("PROCESSING");
-            document.setUploadedBy("SUPER_ADMIN");
+            document.setUploadedBy(principal != null ? principal.getEmail() : "ADMIN");
             document = documentRepository.save(document);
 
             // 4. Trigger asynchronous processing
             documentProcessingService.processDocumentAsync(document.getId(), targetPath.toFile());
 
+            com.clothing.service.AdminAuditService.describe("Uploaded \"" + originalName + "\" to the knowledge base");
             return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.ok(mapToDTO(document)));
 
         } catch (IOException e) {
@@ -142,6 +160,7 @@ public class AdminKnowledgeBaseController {
 
         documentProcessingService.processDocumentAsync(id, file);
 
+        com.clothing.service.AdminAuditService.describe("Re-indexed \"" + document.getOriginalFileName() + "\"");
         return ResponseEntity.ok(ApiResponse.ok(mapToDTO(document)));
     }
 
@@ -172,6 +191,7 @@ public class AdminKnowledgeBaseController {
             documentRepository.delete(document);
 
             log.info("Document ID {} ('{}') deleted successfully", id, document.getOriginalFileName());
+            com.clothing.service.AdminAuditService.describe("Deleted \"" + document.getOriginalFileName() + "\" from the knowledge base");
             return ResponseEntity.ok(ApiResponse.ok("Document and vector chunks deleted successfully"));
 
         } catch (Exception e) {

@@ -85,3 +85,28 @@ export const Footer: React.FC = () => {
     </footer>
   );
 };
+
+/**
+ * The slim footer used away from the home page: the legal line and the help links shoppers
+ * still need while browsing, without repeating the full site map on every page.
+ */
+export const CompactFooter: React.FC = () => {
+  return (
+    <footer className="mt-20 border-t border-line">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-6 text-xs text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+        <p>© {YEAR} Nova</p>
+        <nav aria-label="Help">
+          <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <li><Link to="/account/orders" className="link-underline hover:text-ink">Track an order</Link></li>
+            <li><Link to="/account/orders" className="link-underline hover:text-ink">Returns</Link></li>
+            <li>
+              <button type="button" onClick={askNova()} className="link-underline hover:text-ink">
+                Ask Nova
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </footer>
+  );
+};

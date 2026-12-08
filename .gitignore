@@ -48,3 +48,6 @@ Thumbs.db
 # Runtime scripts & logs
 .run/
 logs/
+
+# Local dev database (file-based H2)
+backend/.data/

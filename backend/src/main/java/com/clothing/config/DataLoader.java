@@ -45,6 +45,9 @@ public class DataLoader implements CommandLineRunner {
     private final SizeChartRepository sizeChartRepository;
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
+    @org.springframework.beans.factory.annotation.Value("${app.seed.sample-conversations:false}")
+    private boolean seedSampleConversations;
+
     public DataLoader(
             ProductRepository productRepository,
             KnowledgeDocumentRepository knowledgeDocumentRepository,
@@ -83,7 +86,9 @@ public class DataLoader implements CommandLineRunner {
         seedSizeCharts();
         seedProducts();
         seedStarterKnowledgeBase();
-        seedSampleConversations();
+        if (seedSampleConversations) {
+            seedSampleConversations();
+        }
     }
 
     private void seedDefaultUsers() {

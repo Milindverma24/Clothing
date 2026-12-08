@@ -34,13 +34,16 @@ import {
 
 interface AiConversationsViewProps {
   onNavigateToKnowledgeBase?: () => void;
+  /** Opens this conversation straight away, e.g. when coming from Unanswered questions. */
+  initialConversationId?: number | null;
 }
 
 export const AiConversationsView: React.FC<AiConversationsViewProps> = ({
   onNavigateToKnowledgeBase,
+  initialConversationId,
 }) => {
   const [conversations, setConversations] = useState<AiConversationSummary[]>([]);
-  const [selectedConvId, setSelectedConvId] = useState<number | null>(null);
+  const [selectedConvId, setSelectedConvId] = useState<number | null>(initialConversationId ?? null);
   const [conversationDetail, setConversationDetail] = useState<AiConversationDetail | null>(null);
   const [stats, setStats] = useState<AiConversationStats | null>(null);
 

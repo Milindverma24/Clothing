@@ -76,8 +76,11 @@ public class Product {
     @org.hibernate.annotations.BatchSize(size = 100)
     private List<ProductImage> images = new ArrayList<>();
 
+    // Served by /api/products/{id}/size-guide. Serialising the lazy proxy here broke the whole
+    // catalog response once a product had a chart assigned.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "size_chart_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private SizeChart sizeChart;
 
     @PrePersist

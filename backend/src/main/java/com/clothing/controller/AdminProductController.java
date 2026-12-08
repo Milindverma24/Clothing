@@ -88,6 +88,7 @@ public class AdminProductController {
         }
 
         product = productRepository.save(product);
+        com.clothing.service.AdminAuditService.describe("Created product \"" + product.getName() + "\"");
         return ResponseEntity.ok(ApiResponse.ok(product, "Product created successfully"));
     }
 
@@ -111,6 +112,7 @@ public class AdminProductController {
         product.prepareSearchableContent();
         product = productRepository.save(product);
 
+        com.clothing.service.AdminAuditService.describe("Updated product \"" + product.getName() + "\"");
         return ResponseEntity.ok(ApiResponse.ok(product, "Product updated successfully"));
     }
 
@@ -123,6 +125,7 @@ public class AdminProductController {
 
         product.setStatus("ARCHIVED");
         productRepository.save(product);
+        com.clothing.service.AdminAuditService.describe("Archived product #" + id);
         return ResponseEntity.ok(ApiResponse.ok("Product archived successfully"));
     }
 
@@ -149,6 +152,7 @@ public class AdminProductController {
         }
 
         product = productRepository.save(product);
+        com.clothing.service.AdminAuditService.describe("Updated stock for \"" + product.getName() + "\"");
         return ResponseEntity.ok(ApiResponse.ok(product, "Inventory updated successfully"));
     }
 }

@@ -1,335 +1,338 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Search,
-  RefreshCw,
-  UploadCloud,
-  ExternalLink,
-  BookOpen,
   AlertTriangle,
-  Clock,
-  Sparkles,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CheckCircle2,
+  Clock,
+  MessageSquareReply,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  UploadCloud,
+  XCircle,
 } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import {
   getUnansweredQuestionsApi,
+  reviewUnansweredQuestionApi,
   type UnansweredQuestionItem,
+  type UnansweredStatus,
 } from '../../../services/aiConversationApi';
 
 interface UnansweredQuestionsViewProps {
   onNavigateToKnowledgeBase?: () => void;
   onViewConversation?: (conversationId: number) => void;
+  /** Called after a question changes state, so the sidebar count can refresh. */
+  onChanged?: () => void;
 }
+
+const TABS: { id: UnansweredStatus | 'ALL'; label: string }[] = [
+  { id: 'OPEN', label: 'Open' },
+  { id: 'RESOLVED', label: 'Resolved' },
+  { id: 'DISMISSED', label: 'Dismissed' },
+  { id: 'ALL', label: 'All' },
+];
+
+const reasonLabel = (reason: string) => {
+  if (reason.includes('HUMAN_HANDOFF')) return 'Customer asked for a person';
+  if (reason.includes('RAG_RETRIEVAL_FAILED')) return 'Knowledge base was unreachable';
+  if (reason.includes('KNOWLEDGE') || reason.includes('EMPTY') || reason.includes('SIMILARITY')) {
+    return 'Not covered by the knowledge base';
+  }
+  return reason;
+};
+
+const statusChip: Record<UnansweredStatus, string> = {
+  OPEN: 'bg-amber-50 text-amber-800 border-amber-200',
+  RESOLVED: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  DISMISSED: 'bg-[#f4f4f4] text-[#5e5e5e] border-[#e5e5e5]',
+};
+
+const formatTimestamp = (iso?: string | null) => {
+  if (!iso) return '';
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
 
 export const UnansweredQuestionsView: React.FC<UnansweredQuestionsViewProps> = ({
   onNavigateToKnowledgeBase,
   onViewConversation,
+  onChanged,
 }) => {
+  const [status, setStatus] = useState<UnansweredStatus | 'ALL'>('OPEN');
   const [questions, setQuestions] = useState<UnansweredQuestionItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [searchFilter, setSearchFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [totalElements, setTotalElements] = useState(0);
+  const [noteFor, setNoteFor] = useState<{ id: number; next: UnansweredStatus } | null>(null);
+  const [note, setNote] = useState('');
+  const [savingId, setSavingId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const fetchUnanswered = async (page = 0) => {
-    setIsLoading(true);
-    try {
-      const data = await getUnansweredQuestionsApi(page, 20);
-      setQuestions(data.content || []);
-      setTotalPages(data.totalPages || 1);
-      setTotalElements(data.totalElements || 0);
-      setCurrentPage(page);
-    } catch (err) {
-      console.error('Failed to load unanswered questions:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const fetchUnanswered = useCallback(
+    async (page = 0) => {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const data = await getUnansweredQuestionsApi(page, 20, status);
+        setQuestions(data.content || []);
+        setTotalPages(Math.max(1, data.totalPages || 1));
+        setTotalElements(data.totalElements || 0);
+        setCurrentPage(page);
+      } catch {
+        setError('Could not load questions. Check that the backend is running, then try again.');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [status]
+  );
 
   useEffect(() => {
     fetchUnanswered(0);
-  }, []);
+  }, [fetchUnanswered]);
 
-  const filteredQuestions = questions.filter((q) => {
+  const review = async (q: UnansweredQuestionItem, next: UnansweredStatus, withNote?: string) => {
+    setSavingId(q.id);
+    setActionError(null);
+    try {
+      await reviewUnansweredQuestionApi(q.id, next, withNote);
+      setNoteFor(null);
+      setNote('');
+      await fetchUnanswered(currentPage);
+      onChanged?.();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : 'Could not update this question.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const filtered = questions.filter((q) => {
     if (!searchFilter) return true;
     const lower = searchFilter.toLowerCase();
     return (
       q.userQuestion.toLowerCase().includes(lower) ||
       q.userName.toLowerCase().includes(lower) ||
-      (q.userEmail && q.userEmail.toLowerCase().includes(lower)) ||
-      q.reason.toLowerCase().includes(lower)
+      (q.userEmail?.toLowerCase().includes(lower) ?? false)
     );
   });
 
-  const formatTimestamp = (isoString?: string) => {
-    if (!isoString) return 'Just now';
-    try {
-      const date = new Date(isoString);
-      return date.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return isoString;
-    }
-  };
-
-  const getReasonLabel = (reason: string) => {
-    if (reason.includes('INSUFFICIENT_KNOWLEDGE') || reason.includes('KNOWLEDGE')) {
-      return 'Missing Policy / Knowledge Doc';
-    }
-    if (reason.includes('LOW_SIMILARITY')) {
-      return 'Low Vector Similarity';
-    }
-    if (reason.includes('EMPTY')) {
-      return 'No Matching Chunks Found';
-    }
-    return reason;
-  };
-
   return (
-    <div className="space-y-8 animate-in fade-in duration-300">
-      {/* Header & Improvement Loop Explanation */}
-      <div className="bg-black text-white p-6 md:p-8 rounded-[16px] shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="space-y-2 max-w-2xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-white text-[11px] font-bold uppercase tracking-wider">
-            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Continuous Knowledge Base Loop</span>
-          </div>
-          <h2 className="text-xl md:text-2xl font-black tracking-tight uppercase">
-            Questions AI Could Not Answer
-          </h2>
-          <p className="text-sm text-gray-300 leading-relaxed">
-            When customer questions cannot be resolved with existing documentation, they are logged here.
-            Review knowledge gaps below, then upload new policy PDFs to re-index your vector database and enable accurate future answers.
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 border-b border-[#e5e5e5] pb-6 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <span className="block text-xs font-bold uppercase tracking-widest text-[#8a8a8a]">AI concierge</span>
+          <h1 className="mt-1 text-2xl font-extrabold uppercase tracking-tight text-black sm:text-3xl">Unanswered questions</h1>
+          <p className="mt-1 max-w-2xl text-xs font-medium text-[#5e5e5e]">
+            Questions the assistant could not answer from the knowledge base, and chats where a customer asked for a
+            person. Reply in the conversation, or add a document that covers it, then mark the question resolved.
           </p>
         </div>
-
-        <div className="flex flex-col sm:flex-row gap-3 flex-shrink-0">
-          <Button
-            variant="secondary"
-            onClick={() => fetchUnanswered(currentPage)}
-            className="border-white/30 text-white bg-transparent hover:bg-white hover:text-black rounded-full text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => fetchUnanswered(currentPage)} disabled={isLoading} className="flex items-center gap-1.5">
+            <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </Button>
-
           {onNavigateToKnowledgeBase && (
-            <Button
-              variant="primary"
-              onClick={onNavigateToKnowledgeBase}
-              className="bg-white text-black hover:bg-gray-100 rounded-full text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg"
-            >
-              <UploadCloud className="w-3.5 h-3.5" />
-              <span>Upload New PDF</span>
+            <Button variant="primary" size="sm" onClick={onNavigateToKnowledgeBase} className="flex items-center gap-1.5">
+              <UploadCloud className="h-3.5 w-3.5" />
+              <span>Knowledge base</span>
             </Button>
           )}
         </div>
       </div>
 
-      {/* KPI Stats Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-[16px] border border-[#e5e5e5] shadow-xs">
-          <span className="text-[11px] font-bold text-[#5e5e5e] uppercase tracking-wider block mb-1">
-            Total Knowledge Gaps
-          </span>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-black">{totalElements}</span>
-            <span className="text-xs text-[#5e5e5e]">unanswered inquiries</span>
-          </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div role="tablist" aria-label="Question status" className="flex flex-wrap gap-1.5">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              type="button"
+              aria-selected={status === t.id}
+              onClick={() => setStatus(t.id)}
+              className={`h-9 rounded-full px-4 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-1 ${
+                status === t.id ? 'bg-black text-white' : 'bg-[#f4f4f4] text-[#5e5e5e] hover:text-black'
+              }`}
+            >
+              {t.label}
+              {status === t.id && !isLoading && <span className="ml-1.5 tabular-nums opacity-70">{totalElements}</span>}
+            </button>
+          ))}
         </div>
-
-        <div className="bg-white p-5 rounded-[16px] border border-[#e5e5e5] shadow-xs">
-          <span className="text-[11px] font-bold text-[#5e5e5e] uppercase tracking-wider block mb-1">
-            Primary Gap Cause
-          </span>
-          <div className="flex items-baseline gap-2">
-            <span className="text-sm font-bold text-amber-700">Missing Coverage</span>
-            <span className="text-xs text-[#5e5e5e]">in uploaded PDFs</span>
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-[16px] border border-[#e5e5e5] shadow-xs">
-          <span className="text-[11px] font-bold text-[#5e5e5e] uppercase tracking-wider block mb-1">
-            Action Loop Status
-          </span>
-          <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Ready for PDF Re-index</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Search & Filter Toolbar */}
-      <div className="bg-white p-4 rounded-[16px] border border-[#e5e5e5] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="relative w-full sm:w-96">
-          <Search className="w-4 h-4 text-[#5e5e5e] absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <div className="relative w-full sm:w-80">
+          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#5e5e5e]" aria-hidden="true" />
+          <label htmlFor="unanswered-search" className="sr-only">Search questions on this page</label>
           <input
-            type="text"
-            placeholder="Search questions, user names, emails..."
+            id="unanswered-search"
+            type="search"
+            placeholder="Search question, name or email"
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 bg-[#f9f9f9] border border-[#e5e5e5] rounded-full text-xs text-black placeholder:text-[#8e8e8e] focus:outline-none focus:border-black transition-colors"
+            className="h-10 w-full rounded-full border border-[#e5e5e5] bg-white pl-10 pr-4 text-sm text-black placeholder:text-[#8e8e8e] focus:border-black focus:outline-none"
           />
-        </div>
-
-        <div className="text-xs text-[#5e5e5e] font-medium">
-          Showing {filteredQuestions.length} of {totalElements} logged inquiries
         </div>
       </div>
 
-      {/* List of Questions */}
-      {isLoading ? (
-        <div className="bg-white rounded-[16px] border border-[#e5e5e5] p-12 text-center">
-          <RefreshCw className="w-6 h-6 animate-spin text-black mx-auto mb-3" />
-          <p className="text-xs font-bold uppercase tracking-wider text-[#5e5e5e]">
-            Scanning Knowledge Gap Logs...
-          </p>
+      {actionError && (
+        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          {actionError}
+        </p>
+      )}
+
+      {error ? (
+        <div className="rounded-2xl border border-[#e5e5e5] bg-white p-10 text-center">
+          <AlertTriangle className="mx-auto mb-3 h-6 w-6 text-black" aria-hidden="true" />
+          <p className="text-sm text-[#5e5e5e]">{error}</p>
+          <Button variant="secondary" size="sm" className="mt-4" onClick={() => fetchUnanswered(currentPage)}>
+            Try again
+          </Button>
         </div>
-      ) : filteredQuestions.length === 0 ? (
-        <div className="bg-white rounded-[16px] border border-[#e5e5e5] p-12 text-center space-y-4">
-          <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-6 h-6" />
-          </div>
-          <div>
-            <h3 className="text-base font-bold text-black uppercase tracking-tight">
-              No Unanswered Questions
-            </h3>
-            <p className="text-xs text-[#5e5e5e] mt-1 max-w-md mx-auto">
-              Great news! The AI chatbot has successfully found relevant documentation for customer inquiries.
-            </p>
-          </div>
+      ) : isLoading && questions.length === 0 ? (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading questions">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-36 animate-pulse rounded-2xl bg-[#f4f4f4]" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl border border-[#e5e5e5] bg-white p-10 text-center">
+          <CheckCircle2 className="mx-auto mb-3 h-6 w-6 text-emerald-600" aria-hidden="true" />
+          <p className="text-sm font-semibold text-black">
+            {searchFilter ? 'No questions match your search.' : status === 'OPEN' ? 'Nothing waiting for a reply.' : 'No questions here yet.'}
+          </p>
+          {status === 'OPEN' && !searchFilter && (
+            <p className="mt-1 text-xs text-[#5e5e5e]">New questions appear here as soon as the assistant can't answer one.</p>
+          )}
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredQuestions.map((q) => (
-            <div
-              key={q.id}
-              className="bg-white rounded-[16px] border border-[#e5e5e5] hover:border-black/30 p-5 md:p-6 transition-all shadow-xs space-y-4"
-            >
-              {/* Question Top Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#f4f4f4]">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-black text-white text-xs font-bold flex items-center justify-center uppercase">
-                    {q.userName ? q.userName[0] : 'U'}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-black">{q.userName}</span>
-                      {q.userEmail && (
-                        <span className="text-[11px] text-[#5e5e5e] font-mono">({q.userEmail})</span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 text-[10px] text-[#5e5e5e]">
-                      <Clock className="w-3 h-3" />
+        <ul className="space-y-3">
+          {filtered.map((q) => {
+            const editing = noteFor?.id === q.id;
+            const busy = savingId === q.id;
+            return (
+              <li key={q.id} className="space-y-4 rounded-2xl border border-[#e5e5e5] bg-white p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-black">
+                      {q.userName}
+                      {q.userEmail && <span className="ml-2 font-normal text-[#5e5e5e]">{q.userEmail}</span>}
+                    </p>
+                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-[#5e5e5e]">
+                      <Clock className="h-3 w-3" aria-hidden="true" />
                       <span>{formatTimestamp(q.timestamp)}</span>
-                      <span>•</span>
-                      <span>Conv #{q.conversationId}</span>
-                    </div>
+                      <span aria-hidden="true">·</span>
+                      <span>Conversation #{q.conversationId}</span>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full border border-[#e5e5e5] px-3 py-1 text-[11px] font-medium text-[#5e5e5e]">
+                      {reasonLabel(q.reason)}
+                    </span>
+                    <span className={`rounded-full border px-3 py-1 text-[11px] font-semibold ${statusChip[q.status]}`}>
+                      {q.status === 'OPEN' ? 'Open' : q.status === 'RESOLVED' ? 'Resolved' : 'Dismissed'}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3 h-3" />
-                    <span>{getReasonLabel(q.reason)}</span>
-                  </span>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="rounded-xl bg-[#f9f9f9] p-4">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a8a8a]">Customer asked</span>
+                    <p className="mt-1 text-sm font-medium leading-snug text-black">{q.userQuestion}</p>
+                  </div>
+                  <div className="rounded-xl bg-[#f9f9f9] p-4">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-[#8a8a8a]">Assistant replied</span>
+                    <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-[#5e5e5e]">{q.aiResponse}</p>
+                  </div>
                 </div>
-              </div>
 
-              {/* Question & AI Response Body */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-[#f9f9f9] p-4 rounded-[12px] border border-[#f0f0f0] space-y-1.5">
-                  <span className="text-[10px] font-bold text-[#5e5e5e] uppercase tracking-wider block">
-                    Customer Asked:
-                  </span>
-                  <p className="text-sm font-semibold text-black leading-snug">
-                    “{q.userQuestion}”
+                {q.status !== 'OPEN' && (q.resolvedBy || q.resolutionNote) && (
+                  <p className="text-xs text-[#5e5e5e]">
+                    {q.status === 'RESOLVED' ? 'Resolved' : 'Dismissed'}
+                    {q.resolvedBy ? ` by ${q.resolvedBy}` : ''}
+                    {q.resolvedAt ? `, ${formatTimestamp(q.resolvedAt)}` : ''}
+                    {q.resolutionNote ? ` — ${q.resolutionNote}` : ''}
                   </p>
-                </div>
+                )}
 
-                <div className="bg-[#f9f9f9] p-4 rounded-[12px] border border-[#f0f0f0] space-y-1.5">
-                  <span className="text-[10px] font-bold text-[#5e5e5e] uppercase tracking-wider block">
-                    AI Chatbot Output:
-                  </span>
-                  <p className="text-xs text-[#5e5e5e] leading-relaxed line-clamp-3">
-                    {q.aiResponse}
-                  </p>
-                </div>
-              </div>
+                {editing && (
+                  <div className="space-y-2">
+                    <label htmlFor={`note-${q.id}`} className="block text-xs font-semibold text-black">
+                      {noteFor?.next === 'RESOLVED' ? 'How was it resolved? (optional)' : 'Why dismiss it? (optional)'}
+                    </label>
+                    <textarea
+                      id={`note-${q.id}`}
+                      rows={2}
+                      maxLength={1000}
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder={noteFor?.next === 'RESOLVED' ? 'e.g. Added a gift card section to the FAQ document' : 'e.g. Test message'}
+                      className="w-full rounded-lg border border-[#e5e5e5] px-3 py-2 text-sm text-black focus:border-black focus:outline-none"
+                    />
+                  </div>
+                )}
 
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <div className="text-[11px] text-[#5e5e5e] flex items-center gap-1.5">
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Recommendation: Upload relevant PDF covering this subject.</span>
-                </div>
-
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {onViewConversation && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => onViewConversation(q.conversationId)}
-                      className="rounded-full text-[11px] font-bold uppercase tracking-wider h-8 px-4 flex items-center gap-1.5 border-[#e5e5e5] text-black hover:bg-black hover:text-white"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      <span>View Conversation</span>
+                    <Button variant="secondary" size="sm" onClick={() => onViewConversation(q.conversationId)} className="flex items-center gap-1.5">
+                      <MessageSquareReply className="h-3.5 w-3.5" />
+                      <span>Reply in conversation</span>
                     </Button>
                   )}
-
-                  {onNavigateToKnowledgeBase && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={onNavigateToKnowledgeBase}
-                      className="rounded-full text-[11px] font-bold uppercase tracking-wider h-8 px-4 flex items-center gap-1.5 bg-black text-white hover:bg-gray-800"
-                    >
-                      <UploadCloud className="w-3 h-3" />
-                      <span>Upload PDF to Fix</span>
+                  {q.status === 'OPEN' && !editing && (
+                    <>
+                      <Button variant="secondary" size="sm" disabled={busy} onClick={() => { setNoteFor({ id: q.id, next: 'DISMISSED' }); setNote(''); }} className="flex items-center gap-1.5">
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Dismiss</span>
+                      </Button>
+                      <Button variant="primary" size="sm" disabled={busy} onClick={() => { setNoteFor({ id: q.id, next: 'RESOLVED' }); setNote(''); }} className="flex items-center gap-1.5">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Mark resolved</span>
+                      </Button>
+                    </>
+                  )}
+                  {editing && noteFor && (
+                    <>
+                      <Button variant="secondary" size="sm" disabled={busy} onClick={() => setNoteFor(null)}>
+                        Cancel
+                      </Button>
+                      <Button variant="primary" size="sm" disabled={busy} onClick={() => review(q, noteFor.next, note)}>
+                        {busy ? 'Saving…' : noteFor.next === 'RESOLVED' ? 'Save as resolved' : 'Dismiss question'}
+                      </Button>
+                    </>
+                  )}
+                  {q.status !== 'OPEN' && (
+                    <Button variant="secondary" size="sm" disabled={busy} onClick={() => review(q, 'OPEN')} className="flex items-center gap-1.5">
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>{busy ? 'Reopening…' : 'Reopen'}</span>
                     </Button>
                   )}
                 </div>
-              </div>
-            </div>
-          ))}
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between pt-4">
-              <span className="text-xs text-[#5e5e5e]">
-                Page {currentPage + 1} of {totalPages}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={currentPage === 0}
-                  onClick={() => fetchUnanswered(currentPage - 1)}
-                  className="rounded-full text-xs font-bold uppercase tracking-wider h-8 px-3"
-                >
-                  <ChevronLeft className="w-3.5 h-3.5 mr-1" />
-                  Previous
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={currentPage >= totalPages - 1}
-                  onClick={() => fetchUnanswered(currentPage + 1)}
-                  className="rounded-full text-xs font-bold uppercase tracking-wider h-8 px-3"
-                >
-                  Next
-                  <ChevronRight className="w-3.5 h-3.5 ml-1" />
-                </Button>
-              </div>
-            </div>
-          )}
+      {totalPages > 1 && !error && (
+        <div className="flex items-center justify-between pt-2">
+          <span className="text-xs text-[#5e5e5e]">
+            Page {currentPage + 1} of {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" disabled={currentPage === 0 || isLoading} onClick={() => fetchUnanswered(currentPage - 1)} aria-label="Previous page">
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button variant="secondary" size="sm" disabled={currentPage >= totalPages - 1 || isLoading} onClick={() => fetchUnanswered(currentPage + 1)} aria-label="Next page">
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       )}
     </div>

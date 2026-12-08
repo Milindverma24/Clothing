@@ -61,6 +61,20 @@ public class CartMergeController {
         return ResponseEntity.ok(updatedCart);
     }
 
+    /**
+     * Saves the signed-in customer's whole bag. PUT /api/cart  { "items": [...] }
+     */
+    @PutMapping
+    public ResponseEntity<Cart> replaceCart(
+        @RequestBody CartMergeRequest request,
+        @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        if (principal == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.ok(cartService.replaceCart(principal.getId(), request.getItems()));
+    }
+
     @PostMapping("/validate-and-merge")
     public ResponseEntity<ApiResponse<Map<String, Object>>> validateAndMergeCart(@RequestBody CartMergeRequest request) {
         List<Map<String, Object>> validatedItems = new ArrayList<>();

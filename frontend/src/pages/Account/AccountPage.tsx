@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, LogOut } from 'lucide-react';
@@ -57,8 +57,11 @@ export const AccountPage: React.FC = () => {
   const notifications = useAccountNotifications(enabled);
   const pendingReviews = usePendingReviews(enabled);
 
+  // Set while the customer signs out on purpose, so they land on the storefront, not the sign-in page.
+  const signingOut = useRef(false);
+
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
+    if (!authLoading && !isAuthenticated && !signingOut.current) {
       queryClient.removeQueries({ queryKey: accountKeys.all });
       navigate(`/login?redirect=${encodeURIComponent(pathname + search)}`, { replace: true });
     }
@@ -93,6 +96,7 @@ export const AccountPage: React.FC = () => {
   };
 
   const signOut = () => {
+    signingOut.current = true;
     logout();
     queryClient.removeQueries({ queryKey: accountKeys.all });
     showToast('You are signed out');

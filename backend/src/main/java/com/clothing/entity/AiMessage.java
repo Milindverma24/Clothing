@@ -52,6 +52,22 @@ public class AiMessage {
     @Column(name = "feedback_comment", length = 500)
     private String feedbackComment;
 
+    /**
+     * Admin follow-up for an unanswered question: OPEN, RESOLVED or DISMISSED.
+     * Only review metadata changes; the message content itself is never edited.
+     */
+    @Column(name = "review_status", length = 20)
+    private String reviewStatus;
+
+    @Column(name = "resolved_by", length = 150)
+    private String resolvedBy;
+
+    @Column(name = "resolved_at")
+    private LocalDateTime resolvedAt;
+
+    @Column(name = "resolution_note", length = 1000)
+    private String resolutionNote;
+
     @Column(name = "sequence_number", nullable = false)
     private Integer sequenceNumber = 1;
 
@@ -122,4 +138,16 @@ public class AiMessage {
         products.add(product);
         product.setMessage(this);
     }
+
+    public String getReviewStatus() { return reviewStatus; }
+    public void setReviewStatus(String reviewStatus) { this.reviewStatus = reviewStatus; }
+
+    public String getResolvedBy() { return resolvedBy; }
+    public void setResolvedBy(String resolvedBy) { this.resolvedBy = resolvedBy; }
+
+    public LocalDateTime getResolvedAt() { return resolvedAt; }
+    public void setResolvedAt(LocalDateTime resolvedAt) { this.resolvedAt = resolvedAt; }
+
+    public String getResolutionNote() { return resolutionNote; }
+    public void setResolutionNote(String resolutionNote) { this.resolutionNote = resolutionNote; }
 }

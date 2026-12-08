@@ -245,6 +245,7 @@ class CommerceAgent:
         action_payload: Optional[ActionPayload] = None
         sources: List[SourceCitation] = []
         final_message = ""
+        error_status = None
         msg_type = MessageType.TEXT
         requires_confirmation = False
 
@@ -429,11 +430,18 @@ class CommerceAgent:
                 if sources:
                     msg_type = MessageType.SOURCE
 
+            # Nothing in the knowledge base: say so plainly and flag it for the support team.
+            elif tr.tool_name == "search_knowledge_base" and not tr.success:
+                final_message = tr.message
+                error_status = tr.error or "INSUFFICIENT_KNOWLEDGE_CONTEXT"
+
             # Map Human Escalation
             elif tr.tool_name == "escalate_to_human":
                 msg_type = MessageType.ESCALATION
                 final_message = tr.message
                 conv.status = "ESCALATED"
+                # Puts the conversation in the admin's "Unanswered Qs" queue for a human reply.
+                error_status = "HUMAN_HANDOFF_REQUESTED"
 
             # Map size chart results
             elif tr.tool_name in ["get_size_chart", "get_product_size_chart"] and tr.success and isinstance(tr.data, dict):
@@ -620,10 +628,8 @@ class CommerceAgent:
 
             elif intent == IntentType.STORE_INFO and not products:
                 final_message = (
-                    "**About Nova**\n\n"
-                    "We design minimal, functional everyday movement wear crafted from premium sustainable fabrics. "
-                    "Our lineup includes 100% combed cotton t-shirts, tailored oxford shirts, 380 GSM fleece hoodies, and comfort footwear.\n\n"
-                    "Would you like me to show you our popular shirts or new arrivals?"
+                    "Nova sells clothing, shoes and accessories for men and women. "
+                    "Would you like to see what's new, or search for something specific?"
                 )
 
             else:
@@ -677,10 +683,14 @@ class CommerceAgent:
                 intent=intent.value if hasattr(intent, "value") else str(intent),
                 product_ids=p_ids,
                 sources=s_dicts,
-                latency_ms=latency_ms
+                latency_ms=latency_ms,
+                error_status=error_status,
+                customer_token=auth_context.raw_token
             )
-            if sync_res and sync_res.get("conversationId"):
-                conversation_id = str(sync_res.get("conversationId"))
+            # The widget keeps this service's conversation id (it carries pending confirmations);
+            # the backend finds the stored thread from the signed-in user or the guest session.
+            if not sync_res:
+                logger.warning("Chat turn was not stored by the backend.")
         except Exception as e:
             logger.error(f"Error syncing chat turn to unified Spring Boot database: {e}")
 

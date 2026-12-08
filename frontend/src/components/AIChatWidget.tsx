@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUp,
   Compass,
+  Headset,
   Heart,
   RotateCcw,
   Ruler,
@@ -14,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { getStoredToken } from '../services/authApi';
+import { getMyChatThreadApi, type AiMessageItem } from '../services/aiConversationApi';
 import {
   getOrderDetail,
   getReturnableOrders,
@@ -69,11 +71,54 @@ interface ChatCard {
 
 interface ChatMessage {
   id: string;
-  sender: 'user' | 'agent';
+  /** 'support' is a person from the Nova team replying from the admin dashboard. */
+  sender: 'user' | 'agent' | 'support';
   text: string;
   cards?: ChatCard[];
   actions?: RichAction[];
   timestamp: string;
+  /** Name shown on support replies. */
+  author?: string;
+}
+
+const chatKeys = (scope: string) => ({
+  conv: `clothing_ai_chat_conv_${scope}`,
+  msgs: `clothing_ai_chat_msgs_${scope}`,
+  // Highest message number already shown from the stored thread on the server.
+  seq: `clothing_ai_chat_seq_${scope}`,
+});
+
+const timeOf = (iso?: string) =>
+  iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : nowTime();
+
+/** Turns a stored server message into a chat bubble. */
+function fromServerMessage(m: AiMessageItem): ChatMessage {
+  if (m.senderType === 'AGENT') {
+    return {
+      id: `srv-${m.id}`,
+      sender: 'support',
+      text: m.content,
+      author: (m.modelName || 'Nova support').replace(/\s*\(Nova support\)$/, ''),
+      timestamp: timeOf(m.createdAt),
+    };
+  }
+  const cards: ChatCard[] = (m.products || []).map((p) => ({
+    card_type: 'PRODUCT',
+    id: p.externalProductId ?? p.productId,
+    title: p.productName,
+    subtitle: p.price != null ? `₹${Number(p.price).toLocaleString('en-IN')}` : undefined,
+    price: p.price,
+    image: p.imageUrl || `/images/${p.externalProductId ?? p.productId}.jpg`,
+    url: `/products/${p.productSlug || p.externalProductId || p.productId}`,
+    slug: String(p.productSlug || p.externalProductId || p.productId),
+  }));
+  return {
+    id: `srv-${m.id}`,
+    sender: m.senderType === 'USER' ? 'user' : 'agent',
+    text: m.content,
+    cards: cards.length ? cards : undefined,
+    timestamp: timeOf(m.createdAt),
+  };
 }
 
 const nowTime = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -97,7 +142,12 @@ function getGuestClientId(): string {
   try {
     let guestId = localStorage.getItem('clothing_guest_client_id');
     if (!guestId) {
-      guestId = 'guest_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now().toString(36);
+      // Unguessable: this id is what lets a guest read their own stored conversation.
+      const random =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : Math.random().toString(36).substring(2) + Math.random().toString(36).substring(2);
+      guestId = `guest_${random}`;
       localStorage.setItem('clothing_guest_client_id', guestId);
     }
     return guestId;
@@ -108,7 +158,8 @@ function getGuestClientId(): string {
 
 export const AIChatWidget: React.FC = () => {
   // Product pages have a fixed buy bar on small screens; lift the launcher above it.
-  const onProductPage = useLocation().pathname.startsWith('/products/');
+  const location = useLocation();
+  const onProductPage = location.pathname.startsWith('/products/');
   const navigate = useNavigate();
   const { isCartOpen, cart, wishlist } = useShop();
   const { authModalOpen, openAuthModal, user } = useAuth();
@@ -165,11 +216,24 @@ export const AIChatWidget: React.FC = () => {
     return () => clearInterval(interval);
   }, [authToken]);
 
+  // On sign-out, take the signed-in customer's chat off this browser. It stays on the server and
+  // comes back when they sign in again.
+  const previousScopeRef = useRef(clientScopeKey);
+  useEffect(() => {
+    const previous = previousScopeRef.current;
+    previousScopeRef.current = clientScopeKey;
+    if (previous !== clientScopeKey && previous.startsWith('user_')) {
+      try {
+        Object.values(chatKeys(previous)).forEach((k) => localStorage.removeItem(k));
+      } catch {}
+    }
+  }, [clientScopeKey]);
+
   // Load client's isolated chat history
   useEffect(() => {
     try {
-      const storedConv = localStorage.getItem(`clothing_ai_chat_conv_${clientScopeKey}`);
-      const storedMsgs = localStorage.getItem(`clothing_ai_chat_msgs_${clientScopeKey}`);
+      const storedConv = localStorage.getItem(chatKeys(clientScopeKey).conv);
+      const storedMsgs = localStorage.getItem(chatKeys(clientScopeKey).msgs);
       if (storedConv) setConversationId(storedConv);
       if (storedMsgs) {
         const parsed = JSON.parse(storedMsgs);
@@ -187,9 +251,94 @@ export const AIChatWidget: React.FC = () => {
   useEffect(() => {
     if (!messages || messages.length === 0) return;
     try {
-      localStorage.setItem(`clothing_ai_chat_msgs_${clientScopeKey}`, JSON.stringify(messages));
+      localStorage.setItem(chatKeys(clientScopeKey).msgs, JSON.stringify(messages));
     } catch {}
   }, [messages, clientScopeKey]);
+
+  /*
+   * The stored thread on the server. On a new device (or after signing in again) it restores the
+   * conversation; afterwards it brings in replies the support team sends from the admin dashboard.
+   */
+  const [unreadSupport, setUnreadSupport] = useState(0);
+  const isOpenRef = useRef(false);
+  // Which scope is being synced right now, and which scope is current (it changes on sign-in/out).
+  const syncingRef = useRef<string | null>(null);
+  const scopeRef = useRef(clientScopeKey);
+  scopeRef.current = clientScopeKey;
+
+  const syncThread = React.useCallback(
+    async (signal?: AbortSignal) => {
+      if (syncingRef.current === clientScopeKey) return;
+      syncingRef.current = clientScopeKey;
+      const keys = chatKeys(clientScopeKey);
+      try {
+        const storedSeq = Number(localStorage.getItem(keys.seq) || '0');
+        let localMessages: ChatMessage[] = [];
+        try {
+          localMessages = JSON.parse(localStorage.getItem(keys.msgs) || '[]');
+        } catch {}
+        const hasLocalHistory = localMessages.some((m) => m.id !== 'welcome');
+        const thread = await getMyChatThreadApi({
+          sessionId: clientScopeKey.startsWith('user_') ? undefined : clientScopeKey,
+          after: hasLocalHistory ? storedSeq : 0,
+          signal,
+        });
+        // Signed in or out while the request was in flight: this answer belongs to someone else.
+        if (scopeRef.current !== clientScopeKey) return;
+        if (!thread || !thread.messages?.length) return;
+        const maxSeq = Math.max(storedSeq, ...thread.messages.map((m) => m.sequenceNumber));
+
+        let incoming: ChatMessage[];
+        if (!hasLocalHistory) {
+          // Nothing on this device yet: show the whole stored conversation.
+          incoming = thread.messages.map(fromServerMessage);
+          setMessages([welcomeMessage, ...incoming]);
+        } else {
+          // Turns sent from this device are already on screen; only replies from people are new.
+          const shown = new Set(localMessages.map((m) => m.id));
+          incoming = thread.messages
+            .filter((m) => m.senderType === 'AGENT' && !shown.has(`srv-${m.id}`))
+            .map(fromServerMessage);
+          if (incoming.length) setMessages((prev) => [...prev, ...incoming]);
+        }
+        localStorage.setItem(keys.seq, String(maxSeq));
+        const replies = incoming.filter((m) => m.sender === 'support').length;
+        if (replies && !isOpenRef.current && hasLocalHistory) setUnreadSupport((n) => n + replies);
+      } catch {
+        // Offline or the server is restarting: try again on the next tick.
+      } finally {
+        if (syncingRef.current === clientScopeKey) syncingRef.current = null;
+      }
+    },
+    [clientScopeKey, welcomeMessage]
+  );
+
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+    if (isOpen) setUnreadSupport(0);
+  }, [isOpen]);
+
+  useEffect(() => {
+    // Not aborted on cleanup: the request is read-only, and an aborted first call would leave the
+    // "already syncing" guard holding back the next one.
+    syncThread();
+    const tick = () => {
+      if (document.visibilityState === 'visible') syncThread();
+    };
+    const interval = window.setInterval(tick, isOpen ? 10000 : 45000);
+    return () => window.clearInterval(interval);
+  }, [syncThread, isOpen]);
+
+  // Links such as the "Nova support replied" notification open the assistant with ?chat=open.
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('chat') === 'open') {
+      setIsOpen(true);
+      params.delete('chat');
+      const rest = params.toString();
+      navigate({ pathname: location.pathname, search: rest ? `?${rest}` : '' }, { replace: true });
+    }
+  }, [location.search, location.pathname, navigate]);
 
   useEffect(() => {
     // The opening screen reads top-down; only a running conversation follows the latest message.
@@ -231,8 +380,9 @@ export const AIChatWidget: React.FC = () => {
       abortControllerRef.current = null;
     }
     try {
-      localStorage.removeItem(`clothing_ai_chat_conv_${clientScopeKey}`);
-      localStorage.removeItem(`clothing_ai_chat_msgs_${clientScopeKey}`);
+      // Keep the stored message number so the old thread is not restored into the fresh chat.
+      localStorage.removeItem(chatKeys(clientScopeKey).conv);
+      localStorage.removeItem(chatKeys(clientScopeKey).msgs);
     } catch {}
     setConversationId(null);
     setMessages([welcomeMessage]);
@@ -1045,7 +1195,7 @@ export const AIChatWidget: React.FC = () => {
       if (data.conversation_id) {
         setConversationId(data.conversation_id);
         try {
-          localStorage.setItem(`clothing_ai_chat_conv_${clientScopeKey}`, data.conversation_id);
+          localStorage.setItem(chatKeys(clientScopeKey).conv, data.conversation_id);
         } catch {}
       }
 
@@ -1357,15 +1507,30 @@ export const AIChatWidget: React.FC = () => {
           type="button"
           onClick={() => setIsOpen(true)}
           className="group h-14 pl-2 pr-2 sm:pr-5 rounded-full bg-black text-white flex items-center gap-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.18)] hover:bg-[var(--brand-primary-hover)] motion-safe:transition-transform motion-safe:hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2"
-          aria-label="Open Nova shopping assistant"
+          aria-label={
+            unreadSupport > 0
+              ? `Open Nova shopping assistant, ${unreadSupport} new ${unreadSupport === 1 ? 'reply' : 'replies'} from support`
+              : 'Open Nova shopping assistant'
+          }
         >
           <span className="relative">
             <NovaMark size="lg" tone="light" />
-            <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-black" aria-hidden="true" />
+            {unreadSupport > 0 ? (
+              <span
+                className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-[var(--color-sale,#b42318)] text-white text-[11px] font-semibold leading-5 text-center ring-2 ring-black tabular-nums"
+                aria-hidden="true"
+              >
+                {unreadSupport}
+              </span>
+            ) : (
+              <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-black" aria-hidden="true" />
+            )}
           </span>
           <span className="hidden sm:flex flex-col items-start leading-none">
             <NovaWordmark tone="light" className="h-[22px]" />
-            <span className="text-[11px] text-white/65 mt-1">Ask anything</span>
+            <span className="text-[11px] text-white/65 mt-1">
+              {unreadSupport > 0 ? 'New reply from support' : 'Ask anything'}
+            </span>
           </span>
         </button>
       )}
@@ -1430,6 +1595,28 @@ export const AIChatWidget: React.FC = () => {
                 const otherCards = (m.cards || []).filter((c) => c.card_type !== 'PRODUCT');
                 const text = m.sender === 'agent' ? stripEmoji(m.text || '') : m.text;
                 const wide = (m.cards || []).some((c) => WIDE_CARDS.includes(c.card_type));
+
+                if (m.sender === 'support') {
+                  return (
+                    <div key={m.id} data-message-id={m.id} className="flex gap-2.5 items-start scroll-mt-3">
+                      <span
+                        className="mt-0.5 w-6 h-6 rounded-full bg-white border border-[var(--color-line-strong,#cfccc6)] flex items-center justify-center shrink-0"
+                        aria-hidden="true"
+                      >
+                        <Headset className="w-3.5 h-3.5 text-black" strokeWidth={1.75} />
+                      </span>
+                      <div className="flex-1 min-w-0 max-w-[88%]">
+                        <span className="block text-[11px] font-medium text-[#1f1f1f] mb-1 px-1">
+                          {m.author || 'Nova support'} <span className="text-[var(--brand-subtle)] font-normal">· Nova support</span>
+                        </span>
+                        <div className="inline-block max-w-full bg-white border border-[var(--color-line,#e7e5e1)] px-3.5 py-2.5 rounded-2xl rounded-tl-md text-[14px] leading-relaxed text-[#1f1f1f]">
+                          <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                        </div>
+                        <span className="block text-[10px] text-[var(--brand-subtle)] px-1 mt-1 tabular-nums">{m.timestamp}</span>
+                      </div>
+                    </div>
+                  );
+                }
 
                 if (m.sender === 'user') {
                   return (

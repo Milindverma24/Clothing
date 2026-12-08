@@ -1,7 +1,12 @@
 package com.clothing.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+
 public class CitationSource {
+    // The Python agent sends snake_case.
+    @JsonAlias("document_name")
     private String documentName;
+    @JsonAlias("page_number")
     private Integer pageNumber;
     private String snippet;
 

@@ -28,6 +28,12 @@ public class ProductController {
         return ResponseEntity.ok(ApiResponse.ok(products));
     }
 
+    /** Products by storefront id, e.g. to restore a saved bag: GET /api/products/lookup?ids=11143,1557 */
+    @GetMapping("/lookup")
+    public ResponseEntity<ApiResponse<java.util.List<Product>>> lookup(@RequestParam java.util.List<Long> ids) {
+        return ResponseEntity.ok(ApiResponse.ok(productService.getProductsByClientIds(ids)));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<Product>> getProductById(@PathVariable Long id) {
         return productService.getProductById(id)

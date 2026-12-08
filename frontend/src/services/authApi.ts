@@ -420,6 +420,32 @@ export async function validateAndMergeCartApi(
   });
 }
 
+// SAVED BAG (signed-in customers): the bag lives on the server so it is the same after signing
+// out and back in, or on another device. Prices always come from the catalog.
+export interface SavedCartLine {
+  productId: number;
+  size: string;
+  color: string;
+  quantity: number;
+}
+
+export async function getSavedCartApi(): Promise<SavedCartLine[]> {
+  const cart = await request<{ items?: SavedCartLine[] }>('/cart');
+  return (cart?.items ?? []).map((i) => ({
+    productId: Number(i.productId),
+    size: i.size,
+    color: i.color,
+    quantity: Number(i.quantity) || 1,
+  }));
+}
+
+export async function saveCartApi(items: SavedCartLine[]): Promise<void> {
+  await request('/cart', {
+    method: 'PUT',
+    body: JSON.stringify({ items }),
+  });
+}
+
 // PUBLIC ORDER TRACKING API
 export async function trackPublicOrderApi(trackingNumber: string): Promise<Order> {
   const data = await request<Order>(`/orders/track/${encodeURIComponent(trackingNumber)}`);

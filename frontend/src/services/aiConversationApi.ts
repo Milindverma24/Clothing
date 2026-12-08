@@ -96,6 +96,8 @@ export interface AiConversationStats {
   topRecommendedProducts: Array<{ productName: string; recommendations: number }>;
 }
 
+export type UnansweredStatus = 'OPEN' | 'RESOLVED' | 'DISMISSED';
+
 export interface UnansweredQuestionItem {
   id: number;
   conversationId: number;
@@ -105,6 +107,11 @@ export interface UnansweredQuestionItem {
   aiResponse: string;
   reason: string;
   timestamp: string;
+  status: UnansweredStatus;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
+  resolutionNote?: string | null;
+  conversationStatus?: string;
 }
 
 export interface ConversationListResponse {
@@ -157,16 +164,36 @@ export async function getAiConversationStatsApi(): Promise<AiConversationStats> 
   return json.data;
 }
 
-export async function getUnansweredQuestionsApi(page = 0, size = 20): Promise<{
+export async function getUnansweredQuestionsApi(
+  page = 0,
+  size = 20,
+  status: UnansweredStatus | 'ALL' = 'OPEN'
+): Promise<{
   content: UnansweredQuestionItem[];
   totalPages: number;
   totalElements: number;
 }> {
-  const res = await fetch(`${API_BASE_URL}/admin/ai-conversations/unanswered?page=${page}&size=${size}`, {
+  const res = await fetch(`${API_BASE_URL}/admin/ai-conversations/unanswered?status=${status}&page=${page}&size=${size}`, {
     headers: getAdminHeaders(),
   });
   if (!res.ok) throw new Error('Failed to fetch unanswered questions');
   const json = await res.json();
+  return json.data;
+}
+
+/** Mark an unanswered question resolved or dismissed (or open again), with an optional note. */
+export async function reviewUnansweredQuestionApi(
+  messageId: number,
+  status: UnansweredStatus,
+  note?: string
+): Promise<UnansweredQuestionItem> {
+  const res = await fetch(`${API_BASE_URL}/admin/ai-conversations/unanswered/${messageId}`, {
+    method: 'PATCH',
+    headers: getAdminHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ status, note }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json?.message || 'Could not update this question.');
   return json.data;
 }
 
@@ -213,3 +240,24 @@ export async function getCustomerChatHistoryApi(conversationId: number): Promise
   return json.data;
 }
 
+
+/**
+ * The shopper's own assistant thread: restores history after signing in again (or on another
+ * device) and brings in replies from the support team. Guests are matched by their browser session.
+ */
+export async function getMyChatThreadApi(params: {
+  sessionId?: string;
+  after?: number;
+  signal?: AbortSignal;
+}): Promise<AiConversationDetail | null> {
+  const query = new URLSearchParams();
+  if (params.sessionId) query.append('sessionId', params.sessionId);
+  query.append('after', String(params.after ?? 0));
+  const res = await fetch(`${API_BASE_URL}/chat/thread?${query.toString()}`, {
+    headers: getAdminHeaders(),
+    signal: params.signal,
+  });
+  if (!res.ok) throw new Error('Could not load your conversation.');
+  const json = await res.json();
+  return json.data ?? null;
+}

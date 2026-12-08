@@ -48,4 +48,25 @@ public class UnansweredQuestionDTO {
 
     public LocalDateTime getTimestamp() { return timestamp; }
     public void setTimestamp(LocalDateTime timestamp) { this.timestamp = timestamp; }
+
+    private String status = "OPEN";
+    private String resolvedBy;
+    private LocalDateTime resolvedAt;
+    private String resolutionNote;
+    private String conversationStatus;
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+
+    public String getResolvedBy() { return resolvedBy; }
+    public void setResolvedBy(String resolvedBy) { this.resolvedBy = resolvedBy; }
+
+    public LocalDateTime getResolvedAt() { return resolvedAt; }
+    public void setResolvedAt(LocalDateTime resolvedAt) { this.resolvedAt = resolvedAt; }
+
+    public String getResolutionNote() { return resolutionNote; }
+    public void setResolutionNote(String resolutionNote) { this.resolutionNote = resolutionNote; }
+
+    public String getConversationStatus() { return conversationStatus; }
+    public void setConversationStatus(String conversationStatus) { this.conversationStatus = conversationStatus; }
 }

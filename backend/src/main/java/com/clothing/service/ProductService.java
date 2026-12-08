@@ -42,6 +42,22 @@ public class ProductService {
         return productRepository.findById(id);
     }
 
+    /**
+     * Resolves products by the id the storefront uses (catalog id, or row id when there is none).
+     * Archived and draft products are left out; at most 50 ids are looked up.
+     */
+    public java.util.List<Product> getProductsByClientIds(java.util.List<Long> ids) {
+        if (ids == null) return java.util.List.of();
+        return ids.stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .limit(50)
+                .map(productRepository::findByClientId)
+                .flatMap(Optional::stream)
+                .filter(p -> "ACTIVE".equalsIgnoreCase(p.getStatus()) || "OUT_OF_STOCK".equalsIgnoreCase(p.getStatus()))
+                .toList();
+    }
+
     public Optional<Product> getProductBySlug(String slug) {
         return productRepository.findBySlug(slug);
     }

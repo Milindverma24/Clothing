@@ -103,3 +103,14 @@ export async function fetchCatalog(signal?: AbortSignal): Promise<Product[]> {
   const items: ApiProduct[] = Array.isArray(page) ? page : (page?.content ?? []);
   return items.filter((p) => p.status === 'ACTIVE' || p.status === 'OUT_OF_STOCK').map(toStorefrontProduct);
 }
+
+/** Looks up products by storefront id (for items outside the loaded catalog page, e.g. a saved bag). */
+export async function fetchProductsByIds(ids: (string | number)[], signal?: AbortSignal): Promise<Product[]> {
+  const unique = [...new Set(ids.map(String))].filter(Boolean).slice(0, 50);
+  if (!unique.length) return [];
+  const res = await fetch(`${API_BASE}/products/lookup?ids=${unique.map(encodeURIComponent).join(',')}`, { signal });
+  if (!res.ok) throw new Error(`Product lookup failed (${res.status})`);
+  const body = await res.json();
+  const items: ApiProduct[] = Array.isArray(body?.data) ? body.data : [];
+  return items.map(toStorefrontProduct);
+}

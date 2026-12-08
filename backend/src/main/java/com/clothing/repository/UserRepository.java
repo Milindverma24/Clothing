@@ -15,4 +15,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByResetPasswordToken(String token);
     boolean existsByEmailIgnoreCase(String email);
     Page<User> findAllByOrderByCreatedAtDesc(Pageable pageable);
+
+    long countByRoleIgnoreCaseAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+            String role, java.time.LocalDateTime from, java.time.LocalDateTime to);
+
+    long countByRoleIgnoreCase(String role);
 }

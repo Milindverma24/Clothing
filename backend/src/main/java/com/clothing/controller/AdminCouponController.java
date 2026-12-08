@@ -58,6 +58,7 @@ public class AdminCouponController {
         coupon.setUsedCount(0);
 
         coupon = couponRepository.save(coupon);
+        com.clothing.service.AdminAuditService.describe("Created coupon " + coupon.getCode());
         return ResponseEntity.ok(ApiResponse.ok(coupon, "Coupon created successfully"));
     }
 
@@ -76,6 +77,7 @@ public class AdminCouponController {
         }
 
         coupon = couponRepository.save(coupon);
+        com.clothing.service.AdminAuditService.describe("Coupon " + coupon.getCode() + " set to " + coupon.getStatus());
         return ResponseEntity.ok(ApiResponse.ok(coupon, "Coupon status updated to " + coupon.getStatus()));
     }
 
@@ -85,6 +87,7 @@ public class AdminCouponController {
             throw new ApiException("Coupon not found");
         }
         couponRepository.deleteById(id);
+        com.clothing.service.AdminAuditService.describe("Deleted coupon #" + id);
         return ResponseEntity.ok(ApiResponse.ok("Coupon deleted successfully"));
     }
 }

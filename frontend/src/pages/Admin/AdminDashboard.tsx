@@ -7,6 +7,7 @@ import {
   Tag,
   BarChart3,
   Shield,
+  ScrollText,
   Layers,
   ArrowUpRight,
   Plus,
@@ -52,6 +53,8 @@ import {
 import { AiConversationsView } from '../../components/admin/ai/AiConversationsView';
 import { UnansweredQuestionsView } from '../../components/admin/ai/UnansweredQuestionsView';
 import { AiAnalyticsView } from '../../components/admin/ai/AiAnalyticsView';
+import { AdminAnalyticsView } from '../../components/admin/system/AdminAnalyticsView';
+import { AuditLogsView } from '../../components/admin/system/AuditLogsView';
 import { AdminOrdersView } from '../../components/admin/orders/AdminOrdersView';
 import { ADMIN_ORDERS_QUERY_KEY, approveAdminReturn, rejectAdminReturn, searchAdminOrders } from '../../services/adminOrderApi';
 
@@ -127,6 +130,7 @@ export const AdminDashboard: React.FC = () => {
   });
 
   const [aiStats, setAiStats] = useState<AiConversationStats | null>(null);
+  const [openConversationId, setOpenConversationId] = useState<number | null>(null);
 
   const fetchAiStats = async () => {
     try {
@@ -885,7 +889,10 @@ export const AdminDashboard: React.FC = () => {
                 return (
                   <button
                     key={item.id}
-                    onClick={() => setActiveTab(item.id as any)}
+                    onClick={() => {
+                      setOpenConversationId(null);
+                      setActiveTab(item.id as any);
+                    }}
                     className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-full text-xs font-semibold tracking-wider uppercase transition-all whitespace-nowrap ${
                       isActive
                         ? 'bg-black text-white shadow-xs'
@@ -930,7 +937,7 @@ export const AdminDashboard: React.FC = () => {
               </span>
               {[
                 { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-                { id: 'audit', label: 'Audit Logs', icon: Users },
+                { id: 'audit', label: 'Audit Logs', icon: ScrollText },
               ].map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
@@ -2746,6 +2753,8 @@ export const AdminDashboard: React.FC = () => {
            ======================================================== */}
         {activeTab === 'ai-conversations' && (
           <AiConversationsView
+            key={openConversationId ?? 'list'}
+            initialConversationId={openConversationId}
             onNavigateToKnowledgeBase={() => setActiveTab('knowledge')}
           />
         )}
@@ -2753,9 +2762,11 @@ export const AdminDashboard: React.FC = () => {
         {activeTab === 'ai-unanswered' && (
           <UnansweredQuestionsView
             onNavigateToKnowledgeBase={() => setActiveTab('knowledge')}
-            onViewConversation={() => {
+            onViewConversation={(conversationId) => {
+              setOpenConversationId(conversationId);
               setActiveTab('ai-conversations');
             }}
+            onChanged={fetchAiStats}
           />
         )}
 
@@ -2770,19 +2781,8 @@ export const AdminDashboard: React.FC = () => {
         {/* ========================================================
             7. ANALYTICS & AUDIT LOGS
            ======================================================== */}
-        {(activeTab === 'analytics' || activeTab === 'audit') && (
-          <div className="bg-white border border-[#e5e5e5] rounded-2xl p-8 text-center">
-            <Shield className="w-10 h-10 text-black mx-auto mb-3" />
-            <h2 className="text-xl font-bold uppercase tracking-tight text-black mb-1">
-              {activeTab === 'analytics' ? 'Executive Analytics' : 'Audit Logs'}
-            </h2>
-            <p className="text-xs text-[#5e5e5e] max-w-sm mx-auto">
-              {activeTab === 'analytics'
-                ? 'Telemetry tracks conversion rate at 3.2% with average order value of ₹2,140 across all 4 product categories.'
-                : 'Sensitive administrator actions and catalog inventory modifications are logged with immutable audit timestamps.'}
-            </p>
-          </div>
-        )}
+        {activeTab === 'analytics' && <AdminAnalyticsView />}
+        {activeTab === 'audit' && <AuditLogsView />}
       </main>
 
       {/* ========================================================

@@ -64,5 +64,12 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     @Query("SELECT DISTINCT i.productId FROM Order o JOIN o.items i WHERE o.user.id = :userId "
          + "AND o.status IN ('DELIVERED', 'RETURN_REQUESTED', 'RETURNED', 'REFUNDED') AND i.productId IS NOT NULL")
     List<Long> findReceivedProductIds(@Param("userId") Long userId);
-}
 
+    /** Orders placed in [from, to), with their items, for admin analytics. */
+    @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.items WHERE o.createdAt >= :from AND o.createdAt < :to")
+    List<Order> findPlacedBetweenWithItems(@Param("from") java.time.LocalDateTime from, @Param("to") java.time.LocalDateTime to);
+
+    /** Ids of customers who placed a non-cancelled order before {@code before}. */
+    @Query("SELECT DISTINCT o.user.id FROM Order o WHERE o.user IS NOT NULL AND o.createdAt < :before AND o.status <> 'CANCELLED'")
+    List<Long> findCustomerIdsWithOrdersBefore(@Param("before") java.time.LocalDateTime before);
+}

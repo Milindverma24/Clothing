@@ -101,4 +101,43 @@ public class RagService {
 
         return topResults;
     }
+
+    /**
+     * Keyword retrieval for the AI agent: ranks every indexed passage by how many of the given
+     * terms (word stems, already expanded with synonyms by the caller) it contains, with a bonus
+     * when the document's file name matches. The knowledge base is a small set of policy documents,
+     * so scanning all passages is cheap and much more precise than the local hashing embedding.
+     */
+    public List<RetrievedChunk> retrieveByTerms(List<String> terms, int topK) {
+        List<String> clean = terms == null ? List.of() : terms.stream()
+                .filter(t -> t != null && t.length() >= 2)
+                .map(t -> t.toLowerCase().trim())
+                .distinct()
+                .limit(40)
+                .collect(Collectors.toList());
+        if (clean.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<java.util.regex.Pattern> wordStarts = clean.stream()
+                .map(t -> java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(t)))
+                .toList();
+        List<RetrievedChunk> scored = new ArrayList<>();
+        for (KnowledgeDocumentChunk chunk : chunkRepository.findAllIndexedChunks()) {
+            String content = chunk.getContent();
+            if (content == null || content.isBlank()) continue;
+            String lower = content.toLowerCase();
+            String docName = chunk.getDocument() != null ? chunk.getDocument().getOriginalFileName() : "Document";
+            String lowerName = docName == null ? "" : docName.toLowerCase();
+            double score = 0;
+            for (int i = 0; i < clean.size(); i++) {
+                if (wordStarts.get(i).matcher(lower).find()) score += 1;
+                if (lowerName.contains(clean.get(i))) score += 0.5;
+            }
+            if (score > 0) {
+                scored.add(new RetrievedChunk(content, docName, chunk.getPageNumber(), score));
+            }
+        }
+        scored.sort((a, b) -> Double.compare(b.getScore(), a.getScore()));
+        return scored.stream().limit(Math.max(1, topK)).collect(Collectors.toList());
+    }
 }

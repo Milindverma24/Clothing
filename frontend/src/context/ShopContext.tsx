@@ -1,7 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { Product, CartItem, Coupon, Order, OrderItem } from '../types';
-import { fetchCatalog } from '../services/catalogApi';
+import { fetchCatalog, fetchProductsByIds } from '../services/catalogApi';
 import { COUPONS } from '../data/collections';
 import { useAuth } from './AuthContext';
 import {
@@ -9,7 +9,8 @@ import {
   addToWishlistApi,
   removeFromWishlistApi,
   getUserOrdersApi,
-  validateAndMergeCartApi,
+  getSavedCartApi,
+  saveCartApi,
   createOrderApi,
   getStoredToken,
 } from '../services/authApi';
@@ -45,7 +46,7 @@ interface ShopContextType {
 const ShopContext = createContext<ShopContextType | undefined>(undefined);
 
 export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAuthenticated, openAuthModal } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, openAuthModal } = useAuth();
   // The catalog (names, prices, stock) always comes from the server, so what the shopper
   // sees is what the server will charge.
   const catalogQuery = useQuery({
@@ -93,13 +94,99 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Clear orders when user is unauthenticated
+  const hydratedCartFor = useRef<string | number | null>(null);
+  const [cartReady, setCartReady] = useState(false);
+
+  // Signed out: nothing personal stays in this browser. Bag, wishlist and orders are kept on the
+  // server and come back when the customer signs in again.
   useEffect(() => {
-    if (!isAuthenticated) {
-      setOrders([]);
+    if (authLoading || isAuthenticated) return;
+    setOrders([]);
+    setCart([]);
+    setWishlist([]);
+    setAppliedCoupon(null);
+    try {
       localStorage.removeItem('clothing_orders');
+      localStorage.removeItem('clothing_cart');
+      localStorage.removeItem('clothing_wishlist');
+    } catch {}
+    hydratedCartFor.current = null;
+  }, [isAuthenticated, authLoading]);
+
+  // Signed in: restore the saved bag once the catalog is loaded, merging anything added on this
+  // device, then keep the server copy up to date.
+  useEffect(() => {
+    if (!isAuthenticated || !user || !catalogQuery.data) {
+      setCartReady(false);
+      return;
     }
-  }, [isAuthenticated]);
+    if (hydratedCartFor.current === user.id) return;
+    let cancelled = false;
+    const byId = new Map(catalogQuery.data.map((p) => [String(p.id), p]));
+    getSavedCartApi()
+      .then(async (saved) => {
+        // Bag items outside the loaded catalog page are looked up one by one, so they are never dropped.
+        const missing = saved.map((l) => String(l.productId)).filter((pid) => !byId.has(pid));
+        if (missing.length) {
+          const found = await fetchProductsByIds(missing).catch(() => null);
+          if (found === null) throw new Error('Could not look up saved bag items');
+          for (const p of found) byId.set(String(p.id), p);
+        }
+        return saved;
+      })
+      .then((saved) => {
+        if (cancelled) return;
+        setCart((local) => {
+          const merged = new Map(local.map((item) => [item.id, item]));
+          for (const line of saved) {
+            const product = byId.get(String(line.productId));
+            if (!product) continue;
+            const color = line.color || product.baseColour || 'Black';
+            const id = `${product.id}-${line.size}-${color.toLowerCase().replace(/\s+/g, '-')}`;
+            const existing = merged.get(id);
+            const quantity = Math.max(existing?.quantity ?? 0, line.quantity);
+            merged.set(id, {
+              id,
+              productId: product.id,
+              variantId: id,
+              product,
+              selectedSize: line.size,
+              selectedColor: color,
+              quantity,
+              unitPrice: product.basePrice,
+              discount: 0,
+              total: product.basePrice * quantity,
+            });
+          }
+          return Array.from(merged.values());
+        });
+        hydratedCartFor.current = user.id;
+        setCartReady(true);
+      })
+      .catch((err) => {
+        // Don't turn on saving: it would overwrite the saved bag with only what is on this device.
+        // The bag on this device stays in localStorage, and the next sign-in tries again.
+        if (!cancelled) console.warn('Could not load saved bag:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user, catalogQuery.data]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !cartReady) return;
+    const timer = window.setTimeout(() => {
+      saveCartApi(
+        cart.map((c) => ({
+          productId: Number(c.productId),
+          size: c.selectedSize,
+          color: c.selectedColor,
+          quantity: c.quantity,
+        }))
+      ).catch((err) => console.warn('Could not save bag:', err));
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [cart, isAuthenticated, cartReady]);
 
   // Sync with Backend when authenticated
   useEffect(() => {
@@ -114,24 +201,7 @@ export const ShopProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
       .catch((err) => console.warn('Wishlist sync error:', err));
 
-    // 2. Validate & Merge Cart with backend pricing
-    if (cart.length > 0) {
-      const payload = cart.map((c) => ({
-        productId: Number(c.productId),
-        size: c.selectedSize,
-        color: c.selectedColor,
-        quantity: c.quantity,
-      }));
-      validateAndMergeCartApi(payload, appliedCoupon?.code)
-        .then((merged) => {
-          if (merged && merged.items && merged.items.length > 0) {
-            // Updated verified cart
-          }
-        })
-        .catch((err) => console.warn('Cart merge error:', err));
-    }
-
-    // 3. Sync Orders from Backend
+    // 2. Sync Orders from Backend
     getUserOrdersApi()
       .then((serverOrders) => {
         if (serverOrders && serverOrders.length > 0) {

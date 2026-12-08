@@ -5,7 +5,7 @@ import { queryClient } from './lib/queryClient';
 import { ShopProvider, useShop } from './context/ShopContext';
 import { AuthProvider } from './context/AuthContext';
 import { Navbar } from './components/layout/Navbar';
-import { Footer } from './components/layout/Footer';
+import { CompactFooter, Footer } from './components/layout/Footer';
 import { CartDrawer } from './components/cart/CartDrawer';
 import { AuthModal } from './components/auth/AuthModal';
 import { HomePage } from './pages/Home/HomePage';
@@ -41,6 +41,15 @@ const ToastNotification: React.FC = () => {
 const AppLayout: React.FC = () => {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
+  // The full footer belongs to the home page; checkout and sign-in stay focused with none;
+  // everywhere else gets a slim line with the help links.
+  const path = location.pathname;
+  const footer =
+    path === '/'
+      ? 'full'
+      : isAdmin || ['/checkout', '/login', '/register', '/forgot-password', '/reset-password'].includes(path)
+        ? 'none'
+        : 'compact';
 
   return (
     <div className="flex min-h-screen flex-col justify-between bg-white text-ink antialiased">
@@ -77,7 +86,8 @@ const AppLayout: React.FC = () => {
       <ToastNotification />
       {!isAdmin && <AIChatWidget />}
 
-      {!isAdmin && <Footer />}
+      {footer === 'full' && <Footer />}
+      {footer === 'compact' && <CompactFooter />}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { useShop } from '../../context/ShopContext';
@@ -12,6 +12,10 @@ import { COLLECTIONS } from '../../data/collections';
 import { collectionProducts } from '../../data/collectionRules';
 import { updatePreferencesApi } from '../../services/authApi';
 import { cn } from '../../utils/cn';
+import { useScrollReveal } from '../../hooks/useScrollReveal';
+
+/** Stagger position for a [data-reveal] item in a row. */
+const revealAt = (i: number) => ({ '--reveal-i': i }) as React.CSSProperties;
 
 const container = 'mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8';
 
@@ -38,6 +42,8 @@ type NewInTab = (typeof NEW_IN_TABS)[number]['id'];
 export const HomePage: React.FC = () => {
   const { products } = useShop();
   const [tab, setTab] = useState<NewInTab>('all');
+  const pageRef = useRef<HTMLDivElement>(null);
+  useScrollReveal(pageRef);
 
   const categories = useMemo(
     () =>
@@ -61,12 +67,12 @@ export const HomePage: React.FC = () => {
   const onSale = useMemo(() => products.filter((p) => p.badge === 'SALE').length, [products]);
 
   return (
-    <div className="bg-white text-ink">
+    <div ref={pageRef} className="bg-white text-ink">
       <HeroCarousel />
 
       {/* Shop by category */}
       <section className={cn(container, 'pt-16 sm:pt-24')} aria-labelledby="home-categories">
-        <div className="mb-8 flex items-end justify-between gap-4">
+        <div data-reveal className="mb-8 flex items-end justify-between gap-4">
           <h2 id="home-categories" className="font-display text-[34px] leading-none sm:text-[44px]">
             Shop by category
           </h2>
@@ -83,8 +89,8 @@ export const HomePage: React.FC = () => {
                 <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-paper" />
               </li>
             ))}
-          {categories.map((c) => (
-            <li key={c.type} className="w-[38%] shrink-0 snap-start sm:w-auto">
+          {categories.map((c, i) => (
+            <li key={c.type} data-reveal style={revealAt(i)} className="w-[38%] shrink-0 snap-start sm:w-auto">
               <Link to={`/shop?type=${encodeURIComponent(c.type)}`} className="group block">
                 <div className="aspect-square overflow-hidden rounded-2xl bg-paper">
                   <img
@@ -128,7 +134,7 @@ export const HomePage: React.FC = () => {
               cta: 'Shop accessories',
             },
           ].map((d, i) => (
-            <Link key={d.to} to={d.to} className={cn('group block', i === 1 && 'md:mt-16')}>
+            <Link key={d.to} to={d.to} data-reveal style={revealAt(i * 2)} className={cn('group block', i === 1 && 'md:mt-16')}>
               <div className="aspect-[4/5] overflow-hidden rounded-2xl bg-paper">
                 <img
                   src={d.image}
@@ -154,7 +160,7 @@ export const HomePage: React.FC = () => {
 
       {/* New in */}
       <section className={cn(container, 'pt-20 sm:pt-28')} aria-labelledby="home-new-in">
-        <div className="mb-8 flex flex-col gap-5 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
+        <div data-reveal className="mb-8 flex flex-col gap-5 sm:mb-10 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 id="home-new-in" className="font-display text-[34px] leading-none sm:text-[44px]">
               New in
@@ -180,10 +186,12 @@ export const HomePage: React.FC = () => {
             ))}
           </div>
         </div>
-        <CatalogGate skeleton={<ProductGridSkeleton count={8} />}>
-          <ProductGrid products={newIn} emptyMessage="Nothing new in this category yet." />
-        </CatalogGate>
-        <div className="mt-12 flex justify-center">
+        <div data-reveal>
+          <CatalogGate skeleton={<ProductGridSkeleton count={8} />}>
+            <ProductGrid products={newIn} emptyMessage="Nothing new in this category yet." />
+          </CatalogGate>
+        </div>
+        <div data-reveal className="mt-12 flex justify-center">
           <Link
             to="/collections/new-arrivals"
             className="inline-flex min-h-12 items-center rounded-full border border-line-strong px-7 text-sm font-medium transition-colors hover:border-ink"
@@ -196,7 +204,7 @@ export const HomePage: React.FC = () => {
       {/* Editorial band */}
       <section className="mt-20 bg-paper sm:mt-28" aria-labelledby="home-editorial">
         <div className={cn(container, 'grid items-center gap-10 py-16 md:grid-cols-12 md:gap-12 md:py-24')}>
-          <div className="overflow-hidden rounded-2xl md:col-span-7">
+          <div data-reveal className="overflow-hidden rounded-2xl md:col-span-7">
             <img
               src="/images/editorial-architectural.jpg"
               alt="Two people in dark coats walking through a concrete courtyard"
@@ -204,7 +212,7 @@ export const HomePage: React.FC = () => {
               className="aspect-[16/11] h-full w-full object-cover"
             />
           </div>
-          <div className="md:col-span-5 md:pl-6">
+          <div data-reveal style={revealAt(3)} className="md:col-span-5 md:pl-6">
             <p className="text-sm text-body">How we put a wardrobe together</p>
             <h2 id="home-editorial" className="mt-3 font-display text-[40px] leading-[1.02] sm:text-[56px]">
               Start with a few good pieces.
@@ -238,7 +246,7 @@ export const HomePage: React.FC = () => {
 
       {/* Best sellers */}
       {bestSellers.length > 0 && (
-        <section className={cn(container, 'pt-20 sm:pt-28')} aria-label="Best sellers">
+        <section data-reveal className={cn(container, 'pt-20 sm:pt-28')} aria-label="Best sellers">
           <SectionHeading
             title="Best sellers"
             intro="What other shoppers keep coming back for."
@@ -250,10 +258,12 @@ export const HomePage: React.FC = () => {
 
       {/* Collections */}
       <section className={cn(container, 'pt-20 sm:pt-28')} aria-label="Collections">
-        <SectionHeading title="Collections" link={{ to: '/collections', label: 'All collections' }} />
+        <div data-reveal>
+          <SectionHeading title="Collections" link={{ to: '/collections', label: 'All collections' }} />
+        </div>
         <div className="grid gap-x-5 gap-y-10 md:grid-cols-3">
-          {COLLECTIONS.map((c) => (
-            <Link key={c.id} to={`/collections/${c.slug}`} className="group block">
+          {COLLECTIONS.map((c, i) => (
+            <Link key={c.id} to={`/collections/${c.slug}`} data-reveal style={revealAt(i)} className="group block">
               <div className="aspect-[6/5] overflow-hidden rounded-2xl bg-paper">
                 <img
                   src={c.image}
@@ -271,7 +281,7 @@ export const HomePage: React.FC = () => {
 
       {/* Sale strip */}
       {onSale > 0 && (
-        <section className={cn(container, 'pt-20 sm:pt-28')}>
+        <section data-reveal className={cn(container, 'pt-20 sm:pt-28')}>
           <Link
             to="/shop/sale"
             className="group flex flex-col gap-4 rounded-2xl bg-ink px-6 py-10 text-white sm:flex-row sm:items-center sm:justify-between sm:px-12 sm:py-14"
@@ -306,8 +316,8 @@ export const HomePage: React.FC = () => {
               body: 'Nova can check an order, suggest a size or find something specific.',
               ask: true,
             },
-          ].map((s) => (
-            <div key={s.title}>
+          ].map((s, i) => (
+            <div key={s.title} data-reveal style={revealAt(i)}>
               <h3 className="text-sm font-medium text-ink">{s.title}</h3>
               <p className="mt-2 max-w-xs text-sm leading-relaxed text-body">{s.body}</p>
               {s.link && (
@@ -363,7 +373,7 @@ const NewsletterSignup: React.FC = () => {
 
   return (
     <section className={cn(container, 'pt-20 sm:pt-28')} aria-labelledby="home-newsletter">
-      <div className="grid gap-6 rounded-2xl bg-paper px-6 py-10 sm:px-12 sm:py-14 md:grid-cols-2 md:items-center">
+      <div data-reveal className="grid gap-6 rounded-2xl bg-paper px-6 py-10 sm:px-12 sm:py-14 md:grid-cols-2 md:items-center">
         <div>
           <h2 id="home-newsletter" className="font-display text-[34px] leading-[1.05] sm:text-[44px]">
             {subscribed ? 'You are on the list.' : 'Hear about new pieces first.'}

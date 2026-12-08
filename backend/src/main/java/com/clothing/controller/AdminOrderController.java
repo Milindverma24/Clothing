@@ -63,6 +63,7 @@ public class AdminOrderController {
         @AuthenticationPrincipal UserPrincipal principal
     ) {
         AdminOrderDTO order = adminOrderService.updateStatus(id, body.status(), adminId(principal));
+        com.clothing.service.AdminAuditService.describe("Order " + order.orderNumber() + " moved to " + order.status());
         return ResponseEntity.ok(ApiResponse.ok(order, "Order status updated to " + order.status()));
     }
 
@@ -73,6 +74,7 @@ public class AdminOrderController {
         @AuthenticationPrincipal UserPrincipal principal
     ) {
         AdminOrderDTO order = adminOrderService.approveReturn(id, adminId(principal), body != null ? body.note() : null);
+        com.clothing.service.AdminAuditService.describe("Approved return for order " + order.orderNumber());
         return ResponseEntity.ok(ApiResponse.ok(order, "Return approved"));
     }
 
@@ -83,6 +85,7 @@ public class AdminOrderController {
         @AuthenticationPrincipal UserPrincipal principal
     ) {
         AdminOrderDTO order = adminOrderService.rejectReturn(id, adminId(principal), body != null ? body.note() : null);
+        com.clothing.service.AdminAuditService.describe("Rejected return for order " + order.orderNumber());
         return ResponseEntity.ok(ApiResponse.ok(order, "Return rejected"));
     }
 
